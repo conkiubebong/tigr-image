@@ -1,0 +1,16 @@
+id: ONO-0533
+component: tigr-image
+objective: Decode packed indexed and grayscale PNG and expand palette and keyed transparency.
+branch: main
+scope:
+  - png_decoder.tg
+  - tests/
+  - README.md
+  - MODULE_MAP.md
+  - planning/
+acceptance:
+  - Verify indexed depths 1, 2, 4 and 8 in both interlace modes.
+  - Verify packed grayscale and palette, grayscale and RGB transparency with Pillow-backed fixtures.
+  - Reject invalid palette indices and invalid PLTE/tRNS size or order.
+  - Run all fixtures and README examples under interpreter and native builds on Windows and WSL.
+publication: local main only unless the owner authorizes release

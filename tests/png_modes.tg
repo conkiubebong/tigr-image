@@ -46,8 +46,8 @@ def main(path: str) -> None:
                 valid += 1
             else:
                 invalid += 1
-    assert valid == 21 and invalid == 15
-    print("PASS 21 Pillow PNG vectors, 15 rejection cases and per-image pixel caps")
+    assert valid == 47 and invalid == 24
+    print("PASS 47 PNG vectors, 24 rejection cases and per-image pixel caps")
 
 
 main(sys.argv[len(sys.argv) - 1])

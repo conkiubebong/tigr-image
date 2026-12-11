@@ -4,11 +4,11 @@ Decode PNG images.
 
 ## Capabilities
 
-- Decode 8-bit grayscale, grayscale-alpha, RGB and RGBA PNGs, including Adam7.
-- Reconstruct all five scanline filters and return native-channel bytes plus RGBA pixel accessors.
+- Decode indexed and grayscale PNGs at 1, 2, 4 or 8 bits, plus 8-bit grayscale-alpha, RGB and RGBA. Both non-interlaced and Adam7 images are supported.
+- Reconstruct all five scanline filters, expand palettes and `tRNS`, and return row-major 8-bit channels plus RGBA pixel accessors.
 - Validate chunk CRCs, zlib Adler-32 and reconstructed scanline sizes. Choose an explicit pixel cap with `decode_png_bounded`.
 
-Distribution `tigr-image` exposes `png_decoder`. It uses `tigr-checksums` and `tigr-deflate` with `tigr-bytesutil` as a transitive dependency. The interpreter and native builds are tested on Windows x64 and glibc Linux x64. Adam7, bounded decoding, and zlib trailer validation are source previews using `tigr-deflate` with `inflate_bytes` (verified at `5eec543`).
+Distribution `tigr-image` exposes `png_decoder`. It uses `tigr-checksums` and `tigr-deflate` with `tigr-bytesutil` as a transitive dependency. The interpreter and native builds are tested on Windows x64 and glibc Linux x64. Adam7, packed samples, transparency, bounded decoding, and zlib trailer validation are source previews using `tigr-deflate` with `inflate_bytes` (verified at `5eec543`).
 
 ## Install
 
@@ -54,6 +54,19 @@ assert img.error == 0 and img.pixel_a(0, 0) == 128
 assert decode_png_bounded(raw, 0).error != 0
 ```
 
+## Decode indexed transparency
+
+```tigr
+from hexcodec import hex_to_bytes
+from png_decoder import decode_png_bounded
+
+packed = hex_to_bytes("89504e470d0a1a0a0000000d4948445200000002000000010103000000ceecedc900000006504c5445ff00000000ff6ca1fd8e0000000174524e53600d54b93e0000000a49444154789c63700000004200412937f4ef0000000049454e44ae426082")
+img = decode_png_bounded(packed, 2)
+assert img.error == 0 and img.bpp == 4
+assert img.pixel_r(0, 0) == 255 and img.pixel_a(0, 0) == 96
+assert img.pixel_b(1, 0) == 255 and img.pixel_a(1, 0) == 255
+```
+
 ## Test
 
 Run `python tests/reference_png.py REFERENCE.txt` with Pillow to generate the comparison corpus and `fixtures/tiny4x4.png` beside the output file. Check out the dependencies alongside this repo before building the runner.
@@ -76,26 +89,26 @@ Import the following API from `png_decoder`. Pixel accessor coordinates start at
 
 | Function | Purpose |
 | --- | --- |
-| `PngImage` | Holds `width`, `height`, `bpp` (bytes per pixel), `error` and row-major `pixels`. Check `error == 0` before accessing pixels. |
+| `PngImage` | Holds `width`, `height`, `bpp` (bytes per pixel), `error` and row-major 8-bit `pixels`. Check `error == 0` before accessing pixels. |
 | `decode_png(raw)` | Decode PNG bytes. Malformed PNG or DEFLATE sets `error` and returns empty geometry. |
 | `decode_png_bounded(raw, max_pixels)` | Decode PNG bytes when width × height fits the caller's pixel cap. |
 | `decode_png_file(path)` | Read a PNG file through Tigr `fs` and decode it. |
 | `PngImage.pixel_r(x, y)` | Read red, or grayscale intensity in a grayscale image. |
 | `PngImage.pixel_g(x, y)` | Read green or grayscale intensity. |
 | `PngImage.pixel_b(x, y)` | Read blue or grayscale intensity. |
-| `PngImage.pixel_a(x, y)` | Read alpha in RGBA or grayscale-alpha. Return 255 for images with no alpha channel. |
+| `PngImage.pixel_a(x, y)` | Read alpha in RGBA or grayscale-alpha, including expanded transparency. Return 255 for images with no alpha channel. |
 | `paeth_predictor(a, b, c)` | Apply the PNG Paeth scanline predictor. |
 | `unfilter_into(img, filtered, width, height, bpp)` | Reconstruct scanlines for PNG filter types 0–4. |
 | `crc32_range(data, start, count)` | Compute CRC-32 over a complete byte range. |
 | `read_u32be(data, i)` | Read four bytes in big-endian order from byte offset `i`. |
 | `code4(b0, b1, b2, b3)`, `chunk_type_code(data, pos)` | Pack four chunk type bytes into a comparable code, directly or from a byte offset. |
 | `iabs(v)` | Return the integer absolute value used by the Paeth predictor. |
-| `channels_for_colortype(ct)` | Map a supported PNG color type to its channel count or return zero. |
+| `channels_for_colortype(ct)` | Map a supported PNG color type to its encoded channel count or return zero. |
 
 
 ## Decoder scope
 
-The decoder handles 8-bit grayscale, grayscale-alpha, RGB and RGBA with either PNG interlace method. It returns native samples without color correction. Palette PNG, transparent color keys (`tRNS`), other bit depths, APNG animation, streaming and encoding remain outside this scope. See the [W3C PNG specification](https://www.w3.org/TR/png-3/).
+Grayscale is expanded to 8-bit luminance, and palette indices expand to RGB or RGBA. A valid `tRNS` chunk adds an alpha channel, with 255 for palette entries beyond its alpha table. Samples are returned without color correction. 16-bit samples, APNG animation, streaming and encoding remain outside this scope. See the [W3C PNG specification](https://www.w3.org/TR/png-3/).
 
 ## Module map
 

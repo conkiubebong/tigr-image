@@ -1,4 +1,4 @@
-"""Decode 8-bit PNG scanlines, including Adam7, from integer byte lists."""
+"""Decode packed and 8-bit PNG scanlines from integer byte lists."""
 
 import fs as png_fs
 from adler32 import adler32
@@ -28,6 +28,7 @@ IHDR_CODE: int = code4(73, 72, 68, 82)
 IDAT_CODE: int = code4(73, 68, 65, 84)
 IEND_CODE: int = code4(73, 69, 78, 68)
 _PLTE_CODE: int = code4(80, 76, 84, 69)
+_TRNS_CODE: int = code4(116, 82, 78, 83)
 
 _ADAM_X: list[int] = [0, 4, 0, 2, 0, 1, 0]
 _ADAM_Y: list[int] = [0, 0, 4, 0, 2, 0, 1]
@@ -59,8 +60,8 @@ def paeth_predictor(a: int, b: int, c: int) -> int:
 
 
 def channels_for_colortype(ct: int) -> int:
-    """Return the channel count for a supported non-palette PNG format."""
-    if ct == 0:
+    """Return the channel count for a supported PNG format on the wire."""
+    if ct == 0 or ct == 3:
         return 1
     if ct == 2:
         return 3
@@ -72,7 +73,7 @@ def channels_for_colortype(ct: int) -> int:
 
 
 class PngImage:
-    """Row-major native channels, or empty geometry when decoding fails."""
+    """Row-major 8-bit channels, or empty geometry when decoding fails."""
     width: int
     height: int
     bpp: int
@@ -108,8 +109,7 @@ class PngImage:
         return 255
 
 
-def _unfilter_at(img: PngImage, filtered: list[int], pos: int, width: int, height: int, bpp: int) -> None:
-    stride: int = width * bpp
+def _unfilter_at(img: PngImage, filtered: list[int], pos: int, stride: int, height: int, bpp: int) -> None:
     for row in range(height):
         ftype: int = filtered[pos]
         if ftype < 0 or ftype > 4:
@@ -141,65 +141,148 @@ def _unfilter_at(img: PngImage, filtered: list[int], pos: int, width: int, heigh
 
 def unfilter_into(img: PngImage, filtered: list[int], width: int, height: int, bpp: int):
     """Reconstruct a complete filtered scanline buffer into an empty image."""
-    _unfilter_at(img, filtered, 0, width, height, bpp)
+    _unfilter_at(img, filtered, 0, width * bpp, height, bpp)
+
+
+class _Raster:
+    color: int
+    depth: int
+    channels: int
+    palette_start: int
+    palette_entries: int
+    trns_start: int
+    trns_length: int
+    red_key: int
+    green_key: int
+    blue_key: int
+
+    def __init__(self, color: int, depth: int, channels: int):
+        self.color = color
+        self.depth = depth
+        self.channels = channels
+        self.palette_start = -1
+        self.palette_entries = 0
+        self.trns_start = -1
+        self.trns_length = 0
+        self.red_key = -1
+        self.green_key = -1
+        self.blue_key = -1
 
 
 def _pass_size(full: int, start: int, step: int) -> int:
     return (full - start - 1) // step + 1 if full > start else 0
 
 
-def _filtered_size(width: int, height: int, bpp: int, interlace: int) -> int:
+def _row_bytes(width: int, raster: _Raster) -> int:
+    return (width * raster.depth * raster.channels + 7) // 8
+
+
+def _filtered_size(width: int, height: int, raster: _Raster, interlace: int) -> int:
     if interlace == 0:
-        return height * (1 + width * bpp)
+        return height * (1 + _row_bytes(width, raster))
     size: int = 0
     for pass_index in range(7):
         w: int = _pass_size(width, _ADAM_X[pass_index], _ADAM_DX[pass_index])
         h: int = _pass_size(height, _ADAM_Y[pass_index], _ADAM_DY[pass_index])
         if w > 0 and h > 0:
-            size += h * (1 + w * bpp)
+            size += h * (1 + _row_bytes(w, raster))
     return size
 
 
-def _scatter(img: PngImage, filtered: list[int], pos: int, pass_index: int, w: int, h: int) -> None:
+def _paint(img: PngImage, reduced: PngImage, raw: list[int], raster: _Raster,
+           row: int, x: int, target: int) -> None:
+    if raster.color == 0 or raster.color == 3:
+        offset: int = x * raster.depth
+        shift: int = 8 - raster.depth - offset % 8
+        mask: int = (1 << raster.depth) - 1
+        value: int = (reduced.pixels[row + offset // 8] >> shift) & mask
+        if raster.color == 3:
+            if value >= raster.palette_entries:
+                img.error = 1
+                return
+            color: int = raster.palette_start + value * 3
+            img.pixels[target] = raw[color]
+            img.pixels[target + 1] = raw[color + 1]
+            img.pixels[target + 2] = raw[color + 2]
+            if img.bpp == 4:
+                alpha: int = raw[raster.trns_start + value] if value < raster.trns_length else 255
+                img.pixels[target + 3] = alpha
+        else:
+            img.pixels[target] = value * 255 // mask
+            if img.bpp == 2:
+                img.pixels[target + 1] = 0 if value == raster.red_key else 255
+        return
+    start: int = row + x * raster.channels
+    for channel in range(raster.channels):
+        img.pixels[target + channel] = reduced.pixels[start + channel]
+    if raster.color == 2 and img.bpp == 4:
+        transparent: bool = img.pixels[target] == raster.red_key and img.pixels[target + 1] == raster.green_key and img.pixels[target + 2] == raster.blue_key
+        img.pixels[target + 3] = 0 if transparent else 255
+
+
+def _scatter(img: PngImage, filtered: list[int], raw: list[int], raster: _Raster,
+             pos: int, pass_index: int, w: int, h: int) -> None:
     reduced: PngImage = PngImage()
-    bpp: int = img.bpp
-    _unfilter_at(reduced, filtered, pos, w, h, bpp)
+    stride: int = _row_bytes(w, raster)
+    filter_bpp: int = _row_bytes(1, raster)
+    _unfilter_at(reduced, filtered, pos, stride, h, filter_bpp)
     if reduced.error != 0:
         img.error = 1
         return
+    x0: int = 0 if pass_index < 0 else _ADAM_X[pass_index]
+    y0: int = 0 if pass_index < 0 else _ADAM_Y[pass_index]
+    dx: int = 1 if pass_index < 0 else _ADAM_DX[pass_index]
+    dy: int = 1 if pass_index < 0 else _ADAM_DY[pass_index]
     for y in range(h):
         for x in range(w):
-            image_x: int = _ADAM_X[pass_index] + x * _ADAM_DX[pass_index]
-            image_y: int = _ADAM_Y[pass_index] + y * _ADAM_DY[pass_index]
-            target: int = (image_y * img.width + image_x) * bpp
-            source: int = (y * w + x) * bpp
-            for channel in range(bpp):
-                img.pixels[target + channel] = reduced.pixels[source + channel]
+            target: int = ((y0 + y * dy) * img.width + x0 + x * dx) * img.bpp
+            _paint(img, reduced, raw, raster, y * stride, x, target)
+            if img.error != 0:
+                return
 
 
-def _reconstruct(img: PngImage, filtered: list[int], interlace: int) -> None:
-    if interlace == 0:
-        _unfilter_at(img, filtered, 0, img.width, img.height, img.bpp)
+def _reconstruct(img: PngImage, filtered: list[int], raw: list[int], raster: _Raster, interlace: int) -> None:
+    if interlace == 0 and raster.depth == 8 and raster.color != 3 and raster.trns_start < 0:
+        _unfilter_at(img, filtered, 0, _row_bytes(img.width, raster), img.height, img.bpp)
         return
     for index in range(img.width * img.height * img.bpp):
         img.pixels.append(0)
+    if interlace == 0:
+        _scatter(img, filtered, raw, raster, 0, -1, img.width, img.height)
+        return
     pos: int = 0
     for pass_index in range(7):
         w: int = _pass_size(img.width, _ADAM_X[pass_index], _ADAM_DX[pass_index])
         h: int = _pass_size(img.height, _ADAM_Y[pass_index], _ADAM_DY[pass_index])
         if w > 0 and h > 0:
-            _scatter(img, filtered, pos, pass_index, w, h)
+            _scatter(img, filtered, raw, raster, pos, pass_index, w, h)
             if img.error != 0:
                 return
-            pos += h * (1 + w * img.bpp)
+            pos += h * (1 + _row_bytes(w, raster))
 
 
-def _read_idat(raw: list[int], img: PngImage, idat: list[int]) -> int:
+def _read_transparency(raw: list[int], start: int, size: int, raster: _Raster) -> bool:
+    if raster.color == 3:
+        if raster.palette_start < 0 or size > raster.palette_entries:
+            return False
+    elif raster.color == 0 and size == 2:
+        raster.red_key = raw[start + 1] & ((1 << raster.depth) - 1)
+    elif raster.color == 2 and size == 6:
+        raster.red_key = raw[start + 1]
+        raster.green_key = raw[start + 3]
+        raster.blue_key = raw[start + 5]
+    else:
+        return False
+    raster.trns_start = start
+    raster.trns_length = size
+    return True
+
+
+def _read_idat(raw: list[int], raster: _Raster, idat: list[int]) -> int:
     cursor: int = 33
     n: int = len(raw)
     seen: bool = False
     closed: bool = False
-    palette: bool = False
     last_idat: int = 0
     while n - cursor >= 12:
         length: int = read_u32be(raw, cursor)
@@ -209,7 +292,7 @@ def _read_idat(raw: list[int], img: PngImage, idat: list[int]) -> int:
         if length > 2147483647 or end + 4 > n or crc32_range(raw, cursor + 4, length + 4) != read_u32be(raw, end):
             break
         if kind == IDAT_CODE:
-            if closed:
+            if closed or (raster.color == 3 and raster.palette_start < 0):
                 break
             seen = True
             last_idat = len(idat)
@@ -220,9 +303,17 @@ def _read_idat(raw: list[int], img: PngImage, idat: list[int]) -> int:
                 return last_idat
             break
         elif kind == _PLTE_CODE:
-            if palette or seen or img.bpp < 3 or length == 0 or length > 768 or length % 3 != 0:
+            if raster.palette_start >= 0 or raster.trns_start >= 0 or seen or raster.color == 0 or raster.color == 4:
                 break
-            palette = True
+            if length == 0 or length > 768 or length % 3 != 0:
+                break
+            if raster.color == 3 and length // 3 > (1 << raster.depth):
+                break
+            raster.palette_start = start
+            raster.palette_entries = length // 3
+        elif kind == _TRNS_CODE:
+            if seen or raster.trns_start >= 0 or not _read_transparency(raw, start, length, raster):
+                break
         elif (raw[cursor + 4] & 32) == 0:
             break
         elif seen:
@@ -231,7 +322,7 @@ def _read_idat(raw: list[int], img: PngImage, idat: list[int]) -> int:
     return -1
 
 
-def _decode_idat(img: PngImage, idat: list[int], interlace: int, last_idat: int) -> None:
+def _decode_idat(img: PngImage, idat: list[int], raw: list[int], raster: _Raster, interlace: int, last_idat: int) -> None:
     if len(idat) < 8:
         img.error = 1
         return
@@ -240,7 +331,7 @@ def _decode_idat(img: PngImage, idat: list[int], interlace: int, last_idat: int)
     if cmf % 16 != 8 or cmf // 16 > 7 or (flg & 32) != 0 or (cmf * 256 + flg) % 31 != 0:
         img.error = 1
         return
-    expected: int = _filtered_size(img.width, img.height, img.bpp, interlace)
+    expected: int = _filtered_size(img.width, img.height, raster, interlace)
     decoded: State = inflate_bytes(idat, 2, expected)
     trailer: int = decoded.pos
     if len(decoded.out) != expected or len(idat) - trailer < 4 or trailer + 4 < last_idat:
@@ -250,12 +341,12 @@ def _decode_idat(img: PngImage, idat: list[int], interlace: int, last_idat: int)
     if adler32(filtered) != read_u32be(idat, trailer):
         img.error = 1
         return
-    _reconstruct(img, filtered, interlace)
+    _reconstruct(img, filtered, raw, raster, interlace)
 
 
-def _inflate_checked(img: PngImage, idat: list[int], interlace: int, last_idat: int) -> None:
+def _inflate_checked(img: PngImage, idat: list[int], raw: list[int], raster: _Raster, interlace: int, last_idat: int) -> None:
     try:
-        _decode_idat(img, idat, interlace, last_idat)
+        _decode_idat(img, idat, raw, raster, interlace, last_idat)
     except ValueError:
         img.error = 1
 
@@ -276,25 +367,31 @@ def _decode(raw: list[int], img: PngImage, max_pixels: int) -> None:
         return
     width: int = read_u32be(raw, 16)
     height: int = read_u32be(raw, 20)
-    bpp: int = channels_for_colortype(raw[25])
+    depth: int = raw[24]
+    color: int = raw[25]
+    channels: int = channels_for_colortype(color)
     interlace: int = raw[28]
     # At most five filtered bytes per pixel, including the row selectors.
     safe_max: int = min(max_pixels, 1844674407370955161)
     if width < 1 or height < 1 or width > 2147483647 or height > 2147483647 or width > safe_max // height:
         img.error = 1
         return
-    if bpp == 0 or raw[24] != 8 or raw[26] != 0 or raw[27] != 0 or interlace > 1:
+    packed: bool = (color == 0 or color == 3) and (depth == 1 or depth == 2 or depth == 4)
+    if channels == 0 or (depth != 8 and not packed) or raw[26] != 0 or raw[27] != 0 or interlace > 1:
         img.error = 1
         return
     img.width = width
     img.height = height
-    img.bpp = bpp
+    raster: _Raster = _Raster(color, depth, channels)
     idat: list[int] = []
-    last_idat: int = _read_idat(raw, img, idat)
+    last_idat: int = _read_idat(raw, raster, idat)
     if last_idat < 0:
         img.error = 1
-    else:
-        _inflate_checked(img, idat, interlace, last_idat)
+        return
+    img.bpp = 3 if color == 3 else channels
+    if raster.trns_start >= 0:
+        img.bpp += 1
+    _inflate_checked(img, idat, raw, raster, interlace, last_idat)
 
 
 def decode_png_bounded(raw: list[int], max_pixels: int) -> PngImage:
