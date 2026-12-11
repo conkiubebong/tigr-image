@@ -1,0 +1,1 @@
+{"ticket":"ONO-0532","summary":"Decode 8-bit Adam7 PNG with bounded binary DEFLATE, zlib trailer verification, validated chunk order and consistent grayscale accessors."}

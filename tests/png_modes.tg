@@ -1,0 +1,53 @@
+"""Verify PNG native channels and RGBA accessors against Pillow."""
+
+import fs
+import sys
+from hexcodec import hex_to_bytes
+from png_decoder import PngImage, decode_png, decode_png_bounded
+
+
+def _check(row: str) -> bool:
+    fields: list[str] = row.split("|")
+    assert len(fields) == 7
+    print("case", fields[0])
+    raw: list[int] = hex_to_bytes(fields[1])
+    width: int = int(fields[2])
+    height: int = int(fields[3])
+    if width == 0:
+        bad: PngImage = decode_png_bounded(raw, 10000)
+        assert bad.error != 0 and bad.width == 0 and len(bad.pixels) == 0
+        return False
+    img: PngImage = decode_png_bounded(raw, width * height)
+    assert img.error == 0 and img.width == width and img.height == height and img.bpp == int(fields[4])
+    expected: list[int] = hex_to_bytes(fields[5])
+    assert img.pixels == expected
+    rgba: list[int] = hex_to_bytes(fields[6])
+    for y in range(height):
+        for x in range(width):
+            offset: int = (y * width + x) * 4
+            assert img.pixel_r(x, y) == rgba[offset]
+            assert img.pixel_g(x, y) == rgba[offset + 1]
+            assert img.pixel_b(x, y) == rgba[offset + 2]
+            assert img.pixel_a(x, y) == rgba[offset + 3]
+    capped: PngImage = decode_png_bounded(raw, width * height - 1)
+    assert capped.error != 0 and len(capped.pixels) == 0
+    legacy: PngImage = decode_png(raw)
+    assert legacy.error == 0 and legacy.pixels == expected
+    return True
+
+
+def main(path: str) -> None:
+    rows: list[str] = fs.read_text(path).replace("\r\n", "\n").split("\n")
+    valid: int = 0
+    invalid: int = 0
+    for row in rows:
+        if row != "":
+            if _check(row):
+                valid += 1
+            else:
+                invalid += 1
+    assert valid == 21 and invalid == 15
+    print("PASS 21 Pillow PNG vectors, 15 rejection cases and per-image pixel caps")
+
+
+main(sys.argv[len(sys.argv) - 1])

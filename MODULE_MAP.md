@@ -1,6 +1,16 @@
 # Module map
 
-Generated from the current .tg source tree for **tigr-image**.
+## Capabilities
+
+Install `tigr-image` with `daomai install tigr-image`. Public import `png_decoder` is implemented by `png_decoder.tg`. The current source imports `crc32`, `adler32`, `deflate` and built-in `fs`. See the [README examples](README.md#import).
+
+| Capability | API | Verified targets |
+| --- | --- | --- |
+| Decode and bound 8-bit PNG image data, including Adam7 | `decode_png`, `decode_png_bounded`, `decode_png_file` | Windows x64, glibc Linux x64 |
+| Inspect native channels through RGBA accessors | `PngImage`, `pixel_r`, `pixel_g`, `pixel_b`, `pixel_a` | Windows x64, glibc Linux x64 |
+| Reverse scanline filters and compute chunk integrity values | `unfilter_into`, `paeth_predictor`, `crc32_range` | Windows x64, glibc Linux x64 |
+
+The generated snapshot below predates the pixel cap and direct binary DEFLATE path.
 
 - Distribution/import identifiers: `png_decoder`
 

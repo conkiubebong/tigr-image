@@ -1,149 +1,78 @@
-# tigr-image: a pure-Tigr, non-interlaced PNG decoder (W3C PNG spec /
-# RFC 2083), unblocked now that `tigr-deflate/deflate.tg` provides a real
-# RFC 1951 inflate (see KNOWN_COMPILER_GAPS.md gap #17, resolved
-# 2026-12-01). See README.md for scope, verification and what's NOT
-# covered.
-#
-# Pipeline: 8-byte signature check -> chunk loop (length/type/data/crc32
-# per RFC 2083 section 3.1, big-endian fields) -> concatenate all IDAT
-# chunks' data (one zlib stream can legally span several IDAT chunks) ->
-# strip the 2-byte zlib (RFC 1950) header + 4-byte Adler-32 trailer around
-# the raw DEFLATE payload `inflate()` expects -> inflate -> per-scanline
-# un-filtering (None/Sub/Up/Average/Paeth, PNG spec section 9) -> raw RGBA
-# pixel bytes.
-#
-# WIRE REPRESENTATION: `list[int]` (each element a real byte 0..255), the
-# same choice `tigr-zip` made and for the same reason - this module has no
-# dependency on a hex-`str`-based builtin itself (unlike tigr-deflate,
-# which has to speak hex because `inflate()`'s own public signature is
-# hex-in/hex-out per gap #9). Hex `str` is used only at the narrow internal
-# boundary where `deflate.tg`'s `inflate()` is actually called.
-#
-# Known-compiler-gaps workarounds applied (see KNOWN_COMPILER_GAPS.md):
-#   - gap #9 (bytes is lossy UTF-8): all real pixel/chunk bytes live in
-#     `list[int]`, never Tigr's own `bytes` type; hex `str` touches only
-#     the `inflate()` call boundary.
-#   - cross-directory imports go through TIGR_PATH (2026-12-02 import
-#     hygiene pass): `hexcodec` comes from tigr-bytesutil, `inflate` from
-#     tigr-deflate and the CRC-32 table from tigr-checksums. The
-#     same-directory copies of `hexcodec.tg`/`deflate.tg` this port used
-#     to ship were deleted - two copies of one module in one program
-#     collide (E0907). See README.md for the TIGR_PATH to set.
-#   - `__init__` restricted-form limit: `PngImage.__init__` only does
-#     trivial `self.<field> = <literal>` assignments; real decoding
-#     happens in free functions that take the whole instance as a
-#     parameter (mirrors tigr-deflate/deflate.tg's `State` class exactly).
-#   - field-extraction restriction (E0407): a class's owned `list[int]`
-#     field (`PngImage.pixels`) is never handed to a helper function BY
-#     ITSELF - only the whole instance is passed (`unfilter_into(img,
-#     ...)`), and the field is always indexed/appended IN PLACE inside
-#     that function, never bound to a local variable or passed onward.
-#   - gap #16/#18 (owned-value conditional rebinding): no `list[...]` or
-#     class-instance variable is ever (re)declared inside only SOME
-#     branches of a loop body in this file - the one place that looked
-#     tempting (building a per-chunk CRC scratch buffer) was rewritten as
-#     `crc32_range()`, which streams directly over indices of the
-#     existing `raw` parameter instead of allocating a new owned list at
-#     all, side-stepping the question entirely rather than relying on the
-#     narrower "unconditional top-level reassignment" exemption.
-#   - CRC-32: `crc32_range` below walks tigr-checksums' canonical
-#     `CRC32_TABLE` (ISO 3309 / 0xEDB88320, the variant PNG Annex D
-#     specifies) over a sub-range of the input; it replaced this file's
-#     own bitwise `crc32_update`, whose name collided with tigr-zip's.
-#   - no `raise`/`try` anywhere (gap #3 discipline, followed defensively
-#     even though it's resolved): malformed input sets `PngImage.error = 1`
-#     and returns a zero-sized image rather than raising.
+"""Decode 8-bit PNG scanlines, including Adam7, from integer byte lists."""
 
 import fs as png_fs
-
-from hexcodec import bytes_to_hex, hex_to_bytes
-from deflate import inflate
+from adler32 import adler32
 from crc32 import CRC32_TABLE
+from deflate import State, inflate_bytes
 
-# ---------------------------------------------------------------------
-# CRC32 (ISO 3309 / polynomial 0xEDB88320 - PNG Annex D and ZIP both use
-# this exact variant). Uses tigr-checksums' canonical lookup table and
-# streams directly over `data[start .. start+count)` instead of first
-# copying into a fresh scratch list (see module-doc note on gap #16/#18
-# above for why tigr-checksums' whole-buffer `crc32()` is not called).
-# ---------------------------------------------------------------------
 
 def crc32_range(data: list[int], start: int, count: int) -> int:
+    """Return the IEEE CRC-32 over a caller-validated byte range."""
     crc: int = 0xFFFFFFFF
-    i: int = 0
-    while i < count:
-        idx: int = (crc ^ data[start + i]) & 0xFF
-        crc = CRC32_TABLE[idx] ^ (crc >> 8)
-        i = i + 1
+    for index in range(start, start + count):
+        crc = CRC32_TABLE[(crc ^ data[index]) & 255] ^ (crc >> 8)
     return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF
 
-# ---------------------------------------------------------------------
-# Big-endian field reader (PNG chunk lengths/CRCs and IHDR width/height
-# are BIG-endian - do NOT reuse tigr-zip's little-endian `u32le` here,
-# ZIP and PNG disagree on this).
-# ---------------------------------------------------------------------
 
 def read_u32be(data: list[int], i: int) -> int:
+    """Read four big-endian bytes at a known valid offset."""
     return data[i] * 16777216 + data[i + 1] * 65536 + data[i + 2] * 256 + data[i + 3]
 
+
 def code4(b0: int, b1: int, b2: int, b3: int) -> int:
+    """Pack four byte values in big-endian order."""
     return b0 * 16777216 + b1 * 65536 + b2 * 256 + b3
 
-IHDR_CODE: int = code4(73, 72, 68, 82)   # "IHDR"
-IDAT_CODE: int = code4(73, 68, 65, 84)   # "IDAT"
-IEND_CODE: int = code4(73, 69, 78, 68)   # "IEND"
+
+IHDR_CODE: int = code4(73, 72, 68, 82)
+IDAT_CODE: int = code4(73, 68, 65, 84)
+IEND_CODE: int = code4(73, 69, 78, 68)
+_PLTE_CODE: int = code4(80, 76, 84, 69)
+
+_ADAM_X: list[int] = [0, 4, 0, 2, 0, 1, 0]
+_ADAM_Y: list[int] = [0, 0, 4, 0, 2, 0, 1]
+_ADAM_DX: list[int] = [8, 8, 4, 4, 2, 2, 1]
+_ADAM_DY: list[int] = [8, 8, 8, 4, 4, 2, 2]
+
 
 def chunk_type_code(data: list[int], pos: int) -> int:
-    return code4(data[pos], data[pos + 1], data[pos + 2], data[pos + 3])
+    """Read the packed chunk type at a known valid offset."""
+    return read_u32be(data, pos)
 
-# ---------------------------------------------------------------------
-# Scanline un-filter predictors (PNG spec section 9.2/9.3). All addition
-# is mod 256 (byte arithmetic) - `recon = (fb + predictor) % 256` is
-# applied once at each call site below, not inside these helpers.
-# ---------------------------------------------------------------------
 
 def iabs(v: int) -> int:
-    if v < 0:
-        return -v
-    return v
+    """Return the absolute value of a predictor difference."""
+    return -v if v < 0 else v
+
 
 def paeth_predictor(a: int, b: int, c: int) -> int:
+    """Choose the PNG Paeth predictor, with the PNG tie-breaking order."""
     p: int = a + b - c
     pa: int = iabs(p - a)
     pb: int = iabs(p - b)
     pc: int = iabs(p - c)
     if pa <= pb and pa <= pc:
         return a
-    elif pb <= pc:
+    if pb <= pc:
         return b
-    else:
-        return c
+    return c
 
-# ---------------------------------------------------------------------
-# channels per PNG color type (bit depth 8 only - see README "NOT
-# covered": palette (type 3) and non-8 bit depths are out of scope).
-# ---------------------------------------------------------------------
 
 def channels_for_colortype(ct: int) -> int:
+    """Return the channel count for a supported non-palette PNG format."""
     if ct == 0:
         return 1
-    elif ct == 2:
+    if ct == 2:
         return 3
-    elif ct == 4:
+    if ct == 4:
         return 2
-    elif ct == 6:
+    if ct == 6:
         return 4
-    else:
-        return 0
+    return 0
 
-# ---------------------------------------------------------------------
-# Decoded image. Trivial-form __init__ only (same restriction/workaround
-# as tigr-deflate/deflate.tg's `State`) - real population happens in
-# `decode_png`/`unfilter_into` below, which take the whole instance as a
-# parameter.
-# ---------------------------------------------------------------------
 
 class PngImage:
+    """Row-major native channels, or empty geometry when decoding fails."""
     width: int
     height: int
     bpp: int
@@ -151,190 +80,241 @@ class PngImage:
     pixels: list[int]
 
     def __init__(self):
+        """Initialize empty pixel storage."""
         self.width = 0
         self.height = 0
         self.bpp = 0
         self.error = 0
         self.pixels = []
 
-    # Direct index access ON self.pixels IN PLACE - never extracted as a
-    # bare argument to another function (see module-doc note on E0407).
-    # Four scalar-returning accessors instead of one `list[int]`-returning
-    # accessor: a caller that calls this once per loop iteration and binds
-    # the result to a loop-body-local variable hit E0405 ("owned on some
-    # execution paths but not others") with a `list[int]` return value -
-    # plain `int` returns have no such restriction (scalar rebinding
-    # inside a loop is unconditionally fine, see KNOWN_COMPILER_GAPS.md
-    # gap #16's own scoping note).
     def pixel_r(self, x: int, y: int) -> int:
+        """Read red or grayscale intensity at valid coordinates."""
         return self.pixels[(y * self.width + x) * self.bpp]
 
     def pixel_g(self, x: int, y: int) -> int:
-        return self.pixels[(y * self.width + x) * self.bpp + 1]
+        """Read green or grayscale intensity at valid coordinates."""
+        channel: int = 1 if self.bpp >= 3 else 0
+        return self.pixels[(y * self.width + x) * self.bpp + channel]
 
     def pixel_b(self, x: int, y: int) -> int:
-        return self.pixels[(y * self.width + x) * self.bpp + 2]
+        """Read blue or grayscale intensity at valid coordinates."""
+        channel: int = 2 if self.bpp >= 3 else 0
+        return self.pixels[(y * self.width + x) * self.bpp + channel]
 
     def pixel_a(self, x: int, y: int) -> int:
-        if self.bpp == 4:
-            return self.pixels[(y * self.width + x) * self.bpp + 3]
-        if self.bpp == 2:
-            # grayscale+alpha (color type 4): 2 channels per pixel, alpha
-            # is the SECOND byte (gray value is pixel_r/pixels[idx]).
-            # Added for the grayscale/RGB/grayscale+alpha coverage task -
-            # the original RGBA-only port never hit this branch, since
-            # bpp was always 4 in every call site that existed before.
-            return self.pixels[(y * self.width + x) * self.bpp + 1]
+        """Read alpha at valid coordinates, or 255 for an opaque format."""
+        if self.bpp == 4 or self.bpp == 2:
+            return self.pixels[(y * self.width + x) * self.bpp + self.bpp - 1]
         return 255
 
-# Un-filter every scanline of `filtered` (1 filter-type byte + `stride`
-# data bytes per row) into `img.pixels`, in place. `img` is passed WHOLE
-# (never `img.pixels` alone) - passing a bare class instance to a helper
-# function is fine; extracting a field out of it to hand elsewhere is the
-# restricted shape. Reconstructed bytes are read straight back out of
-# `img.pixels` itself (the "a"/"b"/"c" predictor inputs), since every
-# earlier byte in reading order has already been appended by the time a
-# later byte needs it - no separate prev-row buffer required.
-def unfilter_into(img: PngImage, filtered: list[int], width: int, height: int, bpp: int):
+
+def _unfilter_at(img: PngImage, filtered: list[int], pos: int, width: int, height: int, bpp: int) -> None:
     stride: int = width * bpp
-    pos: int = 0
-    row: int = 0
-    while row < height:
+    for row in range(height):
         ftype: int = filtered[pos]
-        pos = pos + 1
-        x: int = 0
-        while x < stride:
+        if ftype < 0 or ftype > 4:
+            img.error = 1
+            return
+        pos += 1
+        for x in range(stride):
             fb: int = filtered[pos + x]
             a: int = 0
+            b: int = 0
+            c: int = 0
             if x >= bpp:
                 a = img.pixels[row * stride + x - bpp]
-            b: int = 0
             if row > 0:
                 b = img.pixels[(row - 1) * stride + x]
-            c: int = 0
             if row > 0 and x >= bpp:
                 c = img.pixels[(row - 1) * stride + x - bpp]
-            recon: int = fb
             if ftype == 1:
-                recon = fb + a
+                fb += a
             elif ftype == 2:
-                recon = fb + b
+                fb += b
             elif ftype == 3:
-                recon = fb + (a + b) // 2
+                fb += (a + b) // 2
             elif ftype == 4:
-                recon = fb + paeth_predictor(a, b, c)
-            recon = recon % 256
-            img.pixels.append(recon)
-            x = x + 1
-        pos = pos + stride
-        row = row + 1
+                fb += paeth_predictor(a, b, c)
+            img.pixels.append(fb % 256)
+        pos += stride
 
-# ---------------------------------------------------------------------
-# Full decode: signature + chunk parsing (IHDR/IDAT/IEND, CRC32-checked)
-# + zlib-wrapper stripping + inflate + scanline un-filtering.
-# ---------------------------------------------------------------------
 
-def decode_png(raw: list[int]) -> PngImage:
-    img: PngImage = PngImage()
+def unfilter_into(img: PngImage, filtered: list[int], width: int, height: int, bpp: int):
+    """Reconstruct a complete filtered scanline buffer into an empty image."""
+    _unfilter_at(img, filtered, 0, width, height, bpp)
+
+
+def _pass_size(full: int, start: int, step: int) -> int:
+    return (full - start - 1) // step + 1 if full > start else 0
+
+
+def _filtered_size(width: int, height: int, bpp: int, interlace: int) -> int:
+    if interlace == 0:
+        return height * (1 + width * bpp)
+    size: int = 0
+    for pass_index in range(7):
+        w: int = _pass_size(width, _ADAM_X[pass_index], _ADAM_DX[pass_index])
+        h: int = _pass_size(height, _ADAM_Y[pass_index], _ADAM_DY[pass_index])
+        if w > 0 and h > 0:
+            size += h * (1 + w * bpp)
+    return size
+
+
+def _scatter(img: PngImage, filtered: list[int], pos: int, pass_index: int, w: int, h: int) -> None:
+    reduced: PngImage = PngImage()
+    bpp: int = img.bpp
+    _unfilter_at(reduced, filtered, pos, w, h, bpp)
+    if reduced.error != 0:
+        img.error = 1
+        return
+    for y in range(h):
+        for x in range(w):
+            image_x: int = _ADAM_X[pass_index] + x * _ADAM_DX[pass_index]
+            image_y: int = _ADAM_Y[pass_index] + y * _ADAM_DY[pass_index]
+            target: int = (image_y * img.width + image_x) * bpp
+            source: int = (y * w + x) * bpp
+            for channel in range(bpp):
+                img.pixels[target + channel] = reduced.pixels[source + channel]
+
+
+def _reconstruct(img: PngImage, filtered: list[int], interlace: int) -> None:
+    if interlace == 0:
+        _unfilter_at(img, filtered, 0, img.width, img.height, img.bpp)
+        return
+    for index in range(img.width * img.height * img.bpp):
+        img.pixels.append(0)
+    pos: int = 0
+    for pass_index in range(7):
+        w: int = _pass_size(img.width, _ADAM_X[pass_index], _ADAM_DX[pass_index])
+        h: int = _pass_size(img.height, _ADAM_Y[pass_index], _ADAM_DY[pass_index])
+        if w > 0 and h > 0:
+            _scatter(img, filtered, pos, pass_index, w, h)
+            if img.error != 0:
+                return
+            pos += h * (1 + w * img.bpp)
+
+
+def _read_idat(raw: list[int], img: PngImage, idat: list[int]) -> int:
+    cursor: int = 33
     n: int = len(raw)
-    if n < 8:
-        img.error = 1
-        return img
-    sig_ok: bool = raw[0] == 0x89 and raw[1] == 0x50 and raw[2] == 0x4E and raw[3] == 0x47 and raw[4] == 0x0D and raw[5] == 0x0A and raw[6] == 0x1A and raw[7] == 0x0A
-    if not sig_ok:
-        img.error = 1
-        return img
+    seen: bool = False
+    closed: bool = False
+    palette: bool = False
+    last_idat: int = 0
+    while n - cursor >= 12:
+        length: int = read_u32be(raw, cursor)
+        kind: int = chunk_type_code(raw, cursor + 4)
+        start: int = cursor + 8
+        end: int = start + length
+        if length > 2147483647 or end + 4 > n or crc32_range(raw, cursor + 4, length + 4) != read_u32be(raw, end):
+            break
+        if kind == IDAT_CODE:
+            if closed:
+                break
+            seen = True
+            last_idat = len(idat)
+            for index in range(start, end):
+                idat.append(raw[index])
+        elif kind == IEND_CODE:
+            if seen and length == 0 and end + 4 == n:
+                return last_idat
+            break
+        elif kind == _PLTE_CODE:
+            if palette or seen or img.bpp < 3 or length == 0 or length > 768 or length % 3 != 0:
+                break
+            palette = True
+        elif (raw[cursor + 4] & 32) == 0:
+            break
+        elif seen:
+            closed = True
+        cursor = end + 4
+    return -1
 
-    pos: int = 8
-    width: int = 0
-    height: int = 0
-    bitdepth: int = 0
-    colortype: int = 0
-    idat: list[int] = []
-    done: bool = False
-    crc_ok: bool = True
 
-    while pos + 12 <= n and not done:
-        length: int = read_u32be(raw, pos)
-        type_code: int = chunk_type_code(raw, pos + 4)
-        data_start: int = pos + 8
-        crc_pos: int = data_start + length
-        if crc_pos + 4 > n:
-            img.error = 1
-            done = True
-        else:
-            stored_crc: int = read_u32be(raw, crc_pos)
-            computed_crc: int = crc32_range(raw, pos + 4, 4 + length)
-            if computed_crc != stored_crc:
-                crc_ok = False
-            if type_code == IHDR_CODE:
-                width = read_u32be(raw, data_start)
-                height = read_u32be(raw, data_start + 4)
-                bitdepth = raw[data_start + 8]
-                colortype = raw[data_start + 9]
-            elif type_code == IDAT_CODE:
-                j: int = 0
-                while j < length:
-                    idat.append(raw[data_start + j])
-                    j = j + 1
-            elif type_code == IEND_CODE:
-                done = True
-            pos = crc_pos + 4
-
-    if not crc_ok:
+def _decode_idat(img: PngImage, idat: list[int], interlace: int, last_idat: int) -> None:
+    if len(idat) < 8:
         img.error = 1
-        return img
-    if width <= 0 or height <= 0:
-        img.error = 1
-        return img
-    if len(idat) < 6:
-        img.error = 1
-        return img
-
-    channels: int = channels_for_colortype(colortype)
-    if bitdepth != 8 or channels == 0:
-        # NOT covered: bit depths other than 8, palette (color type 3).
-        # Interlacing isn't even inspected - this decoder is scoped to
-        # non-interlaced images only (see README).
-        img.error = 1
-        return img
-
-    # --- zlib (RFC 1950) wrapper around the raw DEFLATE stream that
-    # `inflate()` (RFC 1951 only) expects: 2-byte header, then raw
-    # DEFLATE data, then a 4-byte Adler-32 trailer. Validate the header
-    # bits (CMF low nibble must be 8 = "deflate"; the 16-bit CMF:FLG pair
-    # must be a multiple of 31 per RFC 1950 2.2) and strip both wrapper
-    # pieces before handing the middle to inflate().
+        return
     cmf: int = idat[0]
     flg: int = idat[1]
-    zlib_header_ok: bool = cmf % 16 == 8 and (cmf * 256 + flg) % 31 == 0
-    if not zlib_header_ok:
+    if cmf % 16 != 8 or cmf // 16 > 7 or (flg & 32) != 0 or (cmf * 256 + flg) % 31 != 0:
         img.error = 1
-        return img
-
-    deflate_bytes: list[int] = []
-    i2: int = 2
-    end2: int = len(idat) - 4
-    while i2 < end2:
-        deflate_bytes.append(idat[i2])
-        i2 = i2 + 1
-
-    deflate_hex: str = bytes_to_hex(deflate_bytes)
-    inflated_hex: str = inflate(deflate_hex)
-    filtered: list[int] = hex_to_bytes(inflated_hex)
-
-    bpp: int = channels
-    expected_len: int = height * (1 + width * bpp)
-    if len(filtered) < expected_len:
+        return
+    expected: int = _filtered_size(img.width, img.height, img.bpp, interlace)
+    decoded: State = inflate_bytes(idat, 2, expected)
+    trailer: int = decoded.pos
+    if len(decoded.out) != expected or len(idat) - trailer < 4 or trailer + 4 < last_idat:
         img.error = 1
-        return img
+        return
+    filtered: list[int] = decoded.out[:]
+    if adler32(filtered) != read_u32be(idat, trailer):
+        img.error = 1
+        return
+    _reconstruct(img, filtered, interlace)
 
+
+def _inflate_checked(img: PngImage, idat: list[int], interlace: int, last_idat: int) -> None:
+    try:
+        _decode_idat(img, idat, interlace, last_idat)
+    except ValueError:
+        img.error = 1
+
+
+def _decode(raw: list[int], img: PngImage, max_pixels: int) -> None:
+    if len(raw) < 33 or max_pixels < 1:
+        img.error = 1
+        return
+    for byte in raw:
+        if byte < 0 or byte > 255:
+            img.error = 1
+            return
+    if read_u32be(raw, 0) != 0x89504E47 or read_u32be(raw, 4) != 0x0D0A1A0A:
+        img.error = 1
+        return
+    if read_u32be(raw, 8) != 13 or chunk_type_code(raw, 12) != IHDR_CODE or crc32_range(raw, 12, 17) != read_u32be(raw, 29):
+        img.error = 1
+        return
+    width: int = read_u32be(raw, 16)
+    height: int = read_u32be(raw, 20)
+    bpp: int = channels_for_colortype(raw[25])
+    interlace: int = raw[28]
+    # At most five filtered bytes per pixel, including the row selectors.
+    safe_max: int = min(max_pixels, 1844674407370955161)
+    if width < 1 or height < 1 or width > 2147483647 or height > 2147483647 or width > safe_max // height:
+        img.error = 1
+        return
+    if bpp == 0 or raw[24] != 8 or raw[26] != 0 or raw[27] != 0 or interlace > 1:
+        img.error = 1
+        return
     img.width = width
     img.height = height
     img.bpp = bpp
-    unfilter_into(img, filtered, width, height, bpp)
+    idat: list[int] = []
+    last_idat: int = _read_idat(raw, img, idat)
+    if last_idat < 0:
+        img.error = 1
+    else:
+        _inflate_checked(img, idat, interlace, last_idat)
+
+
+def decode_png_bounded(raw: list[int], max_pixels: int) -> PngImage:
+    """Decode PNG bytes within a caller-selected pixel count budget."""
+    img: PngImage = PngImage()
+    _decode(raw, img, max_pixels)
+    if img.error != 0:
+        img.width = 0
+        img.height = 0
+        img.bpp = 0
+        img.pixels = []
     return img
 
+
+def decode_png(raw: list[int]) -> PngImage:
+    """Decode PNG bytes. Use decode_png_bounded to cap dimensions by policy."""
+    return decode_png_bounded(raw, 1844674407370955161)
+
+
 def decode_png_file(path: str) -> PngImage:
+    """Read and decode a PNG file. Filesystem errors propagate."""
     raw: list[int] = png_fs.read_bytes(path)
     return decode_png(raw)
