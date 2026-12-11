@@ -1,9 +1,10 @@
 """Encode static PNG from row-major integer samples."""
 
-from adler32 import adler32_update
+from adler32 import adler32, adler32_update
+from deflate_encoder import deflate_bytes
 from png_decoder import _ADAM_X, _ADAM_Y, _ADAM_DX, _ADAM_DY
 from png_decoder import IHDR_CODE, IDAT_CODE, IEND_CODE, _PLTE_CODE, _TRNS_CODE
-from png_decoder import channels_for_colortype, crc32_range
+from png_decoder import channels_for_colortype, crc32_range, paeth_predictor
 
 _BLOCK_SIZE: int = 65535
 
@@ -33,23 +34,25 @@ def _chunk(output: list[int], kind: int, payload: list[int]) -> None:
     _end_chunk(output, start)
 
 
-class _StoredPng:
+class _IdatWriter:
     block: list[int]
     checksum: int
     first: bool
+    compressed: bool
 
-    def __init__(self):
+    def __init__(self, compressed: bool):
         self.block = []
         self.checksum = 1
         self.first = True
+        self.compressed = compressed
 
     def byte(self, output: list[int], value: int) -> None:
         # A full buffered block may be the last one.
-        if len(self.block) == _BLOCK_SIZE:
-            self.flush(output, False)
+        if not self.compressed and len(self.block) == _BLOCK_SIZE:
+            self._stored(output, False)
         self.block.append(value)
 
-    def flush(self, output: list[int], final: bool) -> None:
+    def _stored(self, output: list[int], final: bool) -> None:
         count: int = len(self.block)
         length: int = count + 5
         if self.first:
@@ -74,6 +77,31 @@ class _StoredPng:
             _append_u32(output, self.checksum)
         _end_chunk(output, start)
         self.block = []
+
+    def finish(self, output: list[int]) -> None:
+        if self.compressed:
+            _compressed_idat(output, self.block)
+        else:
+            self._stored(output, True)
+
+
+def _compressed_idat(output: list[int], filtered: list[int]) -> None:
+    encoded: list[int] = deflate_bytes(filtered)
+    trailer: list[int] = []
+    _append_u32(trailer, adler32(filtered))
+    end_encoded: int = 2 + len(encoded)
+    total: int = end_encoded + len(trailer)
+    for pos in range(0, total, _BLOCK_SIZE):
+        length: int = min(total - pos, _BLOCK_SIZE)
+        start: int = _start_chunk(output, length, IDAT_CODE)
+        for index in range(pos, pos + length):
+            if index < 2:
+                output.append(0x78 if index == 0 else 0x01)
+            elif index < end_encoded:
+                output.append(encoded[index - 2])
+            else:
+                output.append(trailer[index - end_encoded])
+        _end_chunk(output, start)
 
 
 def _check_tables(color: int, depth: int, palette: list[int], transparency: list[int]) -> None:
@@ -106,31 +134,90 @@ def _check_tables(color: int, depth: int, palette: list[int], transparency: list
         raise ValueError("PNG color already contains alpha")
 
 
-def _write_pass(writer: _StoredPng, output: list[int], width: int, height: int, depth: int, channels: int,
+def _pack_row(row: list[int], samples: list[int], width: int, depth: int, channels: int,
+              y: int, x0: int, dx: int) -> None:
+    write: int = 0
+    packed: int = 0
+    shift: int = 8
+    for x in range(x0, width, dx):
+        offset: int = (y * width + x) * channels
+        for channel in range(channels):
+            sample: int = samples[offset + channel]
+            if depth < 8:
+                shift -= depth
+                packed |= sample << shift
+                if shift == 0:
+                    row[write] = packed
+                    write += 1
+                    packed = 0
+                    shift = 8
+            else:
+                if depth == 16:
+                    row[write] = sample >> 8
+                    write += 1
+                row[write] = sample & 255
+                write += 1
+    if shift != 8:
+        row[write] = packed
+
+
+def _predict(filter_type: int, left: int, above: int, corner: int) -> int:
+    if filter_type == 1:
+        return left
+    if filter_type == 2:
+        return above
+    if filter_type == 3:
+        return (left + above) // 2
+    if filter_type == 4:
+        return paeth_predictor(left, above, corner)
+    return 0
+
+
+def _filter_row(writer: _IdatWriter, output: list[int], row: list[int], previous: list[int], bpp: int) -> None:
+    # Score each filter by the sum of its residual magnitudes modulo 256.
+    # Resolve ties in PNG filter order for deterministic output.
+    scores: list[int] = [0, 0, 0, 0, 0]
+    for index in range(len(row)):
+        left: int = row[index - bpp] if index >= bpp else 0
+        above: int = previous[index]
+        corner: int = previous[index - bpp] if index >= bpp else 0
+        for kind in range(5):
+            residual: int = (row[index] - _predict(kind, left, above, corner)) & 255
+            scores[kind] += min(residual, 256 - residual)
+    best: int = 0
+    for kind in range(1, 5):
+        if scores[kind] < scores[best]:
+            best = kind
+    writer.byte(output, best)
+    for index in range(len(row)):
+        left: int = row[index - bpp] if index >= bpp else 0
+        corner: int = previous[index - bpp] if index >= bpp else 0
+        writer.byte(output, (row[index] - _predict(best, left, previous[index], corner)) & 255)
+    for index in range(len(row)):
+        previous[index] = row[index]
+
+
+def _write_pass(writer: _IdatWriter, output: list[int], width: int, height: int, depth: int, channels: int,
                 samples: list[int], x0: int, y0: int, dx: int, dy: int) -> None:
-    if x0 >= width:
+    if x0 >= width or y0 >= height:
         return
+    count: int = (width - 1 - x0) // dx + 1
+    stride: int = (count * channels * depth + 7) // 8
+    bpp: int = (channels * depth + 7) // 8
+    row: list[int] = []
+    previous: list[int] = []
+    for index in range(stride):
+        row.append(0)
+        if writer.compressed:
+            previous.append(0)
     for y in range(y0, height, dy):
-        writer.byte(output, 0)
-        packed: int = 0
-        shift: int = 8
-        for x in range(x0, width, dx):
-            offset: int = (y * width + x) * channels
-            for channel in range(channels):
-                sample: int = samples[offset + channel]
-                if depth < 8:
-                    shift -= depth
-                    packed |= sample << shift
-                    if shift == 0:
-                        writer.byte(output, packed)
-                        packed = 0
-                        shift = 8
-                else:
-                    if depth == 16:
-                        writer.byte(output, sample >> 8)
-                    writer.byte(output, sample & 255)
-        if shift != 8:
-            writer.byte(output, packed)
+        _pack_row(row, samples, width, depth, channels, y, x0, dx)
+        if writer.compressed:
+            _filter_row(writer, output, row, previous, bpp)
+        else:
+            writer.byte(output, 0)
+            for byte in row:
+                writer.byte(output, byte)
 
 
 def encode_png(width: int, height: int, color: int, depth: int, samples: list[int],
@@ -144,6 +231,21 @@ def encode_png(width: int, height: int, color: int, depth: int, samples: list[in
     sample key for grayscale or RGB. Set adam7 to interlace the output.
     Invalid dimensions, formats, tables or samples raise ValueError.
     """
+    return _encode_png(width, height, color, depth, samples, palette, transparency, adam7, False)
+
+
+def encode_png_compressed(width: int, height: int, color: int, depth: int, samples: list[int],
+                          palette: list[int] = [], transparency: list[int] = [], adam7: bool = False) -> list[int]:
+    """Encode static PNG using per-row filters and the Tigr DEFLATE encoder.
+
+    Accepts the same sample and table layout as encode_png and raises
+    ValueError for the same invalid inputs. Buffers the filtered raster.
+    """
+    return _encode_png(width, height, color, depth, samples, palette, transparency, adam7, True)
+
+
+def _encode_png(width: int, height: int, color: int, depth: int, samples: list[int],
+                palette: list[int], transparency: list[int], adam7: bool, compressed: bool) -> list[int]:
     channels: int = channels_for_colortype(color)
     packed: bool = (color == 0 or color == 3) and (depth == 1 or depth == 2 or depth == 4)
     wide: bool = depth == 16 and color != 3
@@ -179,13 +281,13 @@ def encode_png(width: int, height: int, color: int, depth: int, samples: list[in
                 key_bytes.append(key >> 8)
                 key_bytes.append(key & 255)
             _chunk(output, _TRNS_CODE, key_bytes)
-    writer: _StoredPng = _StoredPng()
+    writer: _IdatWriter = _IdatWriter(compressed)
     if adam7:
         for index in range(7):
             _write_pass(writer, output, width, height, depth, channels, samples,
                         _ADAM_X[index], _ADAM_Y[index], _ADAM_DX[index], _ADAM_DY[index])
     else:
         _write_pass(writer, output, width, height, depth, channels, samples, 0, 0, 1, 1)
-    writer.flush(output, True)
+    writer.finish(output)
     _chunk(output, IEND_CODE, [])
     return output

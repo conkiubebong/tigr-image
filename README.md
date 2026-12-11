@@ -6,10 +6,10 @@ Decode and encode static PNG images in Tigr.
 
 - Decode indexed and grayscale PNGs at 1, 2, 4 or 8 bits, plus 8- and 16-bit grayscale-alpha, RGB and RGBA, and 16-bit grayscale. Both non-interlaced and Adam7 images are supported.
 - Reconstruct all five scanline filters, expand palettes and `tRNS`, and return row-major channels plus RGBA pixel accessors. Preserve 16-bit samples as big-endian byte pairs.
-- Encode all standard PNG color types and depths from integer samples. Emit optional Adam7 interlace, palettes and keyed transparency with stored DEFLATE blocks.
+- Encode all standard PNG color types and depths from integer samples. Emit optional Adam7 interlace, palettes and keyed transparency. Choose stored blocks or adaptive filters and Tigr DEFLATE compression.
 - Validate chunk CRCs, zlib Adler-32 and reconstructed scanline sizes. Choose an explicit pixel cap with `decode_png_bounded`.
 
-Distribution `tigr-image` exposes `png_decoder`. It uses `tigr-checksums` and `tigr-deflate` with `tigr-bytesutil` as a transitive dependency. The interpreter and native builds are tested on Windows x64 and glibc Linux x64. `png_encoder` is a source-preview import. For decoding, Adam7, packed samples, 16-bit channels, transparency, bounded decoding, and zlib trailer validation are source previews using `tigr-deflate` with `inflate_bytes` (verified at `5eec543`).
+Distribution `tigr-image` exposes `png_decoder`. It uses `tigr-checksums` and `tigr-deflate` with `tigr-bytesutil` as a transitive dependency. The interpreter and native builds are tested on Windows x64 and glibc Linux x64. `png_encoder` is a source-preview import. It requires `tigr-deflate` with `deflate_encoder` (verified at `c47da47`). For decoding, Adam7, packed samples, 16-bit channels, transparency, bounded decoding, and zlib trailer validation are source previews using `tigr-deflate` with `inflate_bytes` (verified at `5eec543`).
 
 ## Install
 
@@ -86,19 +86,19 @@ assert img.pixels == [0, 0, 0x53, 0x81]
 For a source checkout, make both `png_encoder.tg` and `png_decoder.tg` available to the build. The following example writes an interlaced 2×1 RGBA image.
 
 ```tigr
-from png_encoder import encode_png
+from png_encoder import encode_png_compressed
 from png_decoder import decode_png
 import fs
 
 pixels: list[int] = [255, 0, 0, 128, 0, 0, 255, 255]
-png: list[int] = encode_png(2, 1, 6, 8, pixels, [], [], True)
+png: list[int] = encode_png_compressed(2, 1, 6, 8, pixels, [], [], True)
 fs.write_bytes("example.png", png)
 assert decode_png(png).pixels == pixels
 ```
 
 `encode_png(width, height, color, depth, samples, palette=[], transparency=[], adam7=False)` returns PNG bytes or raises `ValueError` for invalid input. It consumes one integer per sample or index, including values through 65535 for depth 16. For indexed images, `palette` contains consecutive RGB byte triplets and `transparency` contains optional alpha bytes. For grayscale or RGB, `transparency` identifies one transparent sample or color. Grayscale-alpha and RGBA take alpha from `samples`.
 
-The encoder uses filter None and stored DEFLATE blocks. It produces valid PNG files without compressing pixel data or generating color profiles.
+`encode_png` uses filter None and stored DEFLATE blocks. `encode_png_compressed` accepts the same arguments. It selects a filter per scanline by the sum of residual magnitudes and buffers the filtered raster for fixed-Huffman DEFLATE compression with a stored fallback. Both generate a single zlib stream across the image's IDAT chunks.
 
 ## Test
 
@@ -109,7 +109,7 @@ daomai build tests/verify_tiny.tg --path . --path ../tigr-bytesutil --path ../ti
 ./module-test
 ```
 
-Generate encoder cases with `python tests/encode_fixture.py INPUTS.txt`. Build `tests/png_encode.tg` with the same paths and run it from an empty test directory with the absolute path to `INPUTS.txt`. Then run `python tests/encode_fixture.py INPUTS.txt --verify PNG_DIR ORACLE.txt` to check the chunk and zlib structure, and `go run tests/png16_reference.go ORACLE.txt 34` to check pixel values with Go.
+Generate encoder cases with `python tests/encode_fixture.py INPUTS.txt`. Build `tests/png_encode.tg` with the same paths and run it from an empty test directory with the absolute path to `INPUTS.txt`. Then run `python tests/encode_fixture.py INPUTS.txt --verify PNG_DIR ORACLE.txt` to check the chunk and zlib structure, and `go run tests/png16_reference.go ORACLE.txt 70` to check pixel values with Go.
 
 On Windows use `module-test.exe` for the output and executable. Build `tests/png_modes.tg` with the same paths and run it with the path to `REFERENCE.txt` for the full source-preview fixture.
 

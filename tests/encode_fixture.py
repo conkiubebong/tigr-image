@@ -1,6 +1,7 @@
-"""Generate encoder inputs, then verify PNG chunks and the stored zlib stream."""
+"""Generate encoder inputs, then verify PNG chunks and the zlib stream."""
 
 import argparse
+import random
 import struct
 import zlib
 from pathlib import Path
@@ -13,13 +14,16 @@ def samples_hex(samples):
     return struct.pack(">" + "H" * len(samples), *samples).hex()
 
 
-def make_case(color, depth, interlaced, width=9, height=7):
+def make_case(color, depth, interlaced, width=9, height=7, noise=False):
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
     limit = (1 << depth) - 1
     palette = [(250, 4, 71), (72, 3, 254), (32, 204, 111)][:limit + 1] if color == 3 else []
     max_sample = len(palette) - 1 if palette else limit
     pixels = [tuple((i * 239 + c * 1203) % (max_sample + 1) for c in range(channels))
               for i in range(width * height)]
+    if noise:
+        source = random.Random(537).randbytes(width * height * channels)
+        pixels = [source[offset:offset + channels] for offset in range(0, len(source), channels)]
     key = ()
     if color in (0, 2) and height > 1:
         key = pixels[1]
@@ -48,6 +52,7 @@ def make_manifest(path):
              for color, options in depths.items() for depth in options for interlaced in (0, 1)]
     cases.extend(make_case(0, 8, 0, width, 1) for width in (65533, 65534, 65535))
     cases.append(make_case(6, 16, 1, 1, 1))
+    cases.append(make_case(6, 8, 0, 320, 75, noise=True))
     path.write_text("".join("|".join(map(str, row)) + "\n" for row in cases), encoding="ascii")
 
 
@@ -65,7 +70,7 @@ def chunks(data):
     assert pos == len(data)
 
 
-def check_structure(data, width, height, color, depth, interlaced, palette, key):
+def check_structure(data, width, height, color, depth, interlaced, palette, key, compressed):
     pieces = list(chunks(data))
     assert pieces[0] == (b"IHDR", struct.pack(">IIBBBBB", width, height, depth, color, 0, 0, interlaced))
     assert pieces[-1] == (b"IEND", b"")
@@ -78,12 +83,25 @@ def check_structure(data, width, height, color, depth, interlaced, palette, key)
     blocks = pieces[1 + len(prefix):-1]
     assert blocks and all(kind == b"IDAT" for kind, _ in blocks)
     stream = b"".join(body for _, body in blocks)
-    raw = zlib.decompress(stream)
+    decoder = zlib.decompressobj()
+    raw = decoder.decompress(stream)
+    assert decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail
     passes = PASSES if interlaced else [(0, 0, 1, 1)]
     channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
     stride = [(len(range(x, width, dx)) * depth * channels + 7) // 8 + 1
               for x, y0, dx, dy in passes if x < width for _ in range(y0, height, dy)]
     assert len(raw) == sum(stride)
+    filters = set()
+    offset = 0
+    for length in stride:
+        filters.add(raw[offset])
+        offset += length
+    assert filters <= set(range(5))
+    assert int.from_bytes(stream[-4:], "big") == zlib.adler32(raw)
+    if compressed:
+        assert all(0 < len(body) <= 65535 for _, body in blocks)
+        return filters, len(blocks), (stream[2] >> 1) & 3
+    assert filters == {0}
     assert len(blocks) == (len(raw) + 65534) // 65535
     pos = 2
     for index, _ in enumerate(blocks):
@@ -93,22 +111,34 @@ def check_structure(data, width, height, color, depth, interlaced, palette, key)
         assert count == (len(raw) - 65535 * index if final else 65535)
         pos += count + 5
     assert pos + 4 == len(stream)
-    assert int.from_bytes(stream[pos:], "big") == zlib.adler32(raw)
+    return filters, len(blocks), 0
 
 
 def verify(manifest, directory, oracle):
     lines = []
+    filters = set()
     for line in manifest.read_text(encoding="ascii").splitlines():
         name, width, height, color, depth, interlaced, _, palette, key, rgba = line.split("|")
         data = (directory / f"{name}.png").read_bytes()
         key_bytes = bytes.fromhex(key)
         if int(color) == 3:
             key_bytes = key_bytes[1::2]
-        check_structure(data, *map(int, (width, height, color, depth, interlaced)),
-                        bytes.fromhex(palette), key_bytes)
+        geometry = tuple(map(int, (width, height, color, depth, interlaced)))
+        check_structure(data, *geometry, bytes.fromhex(palette), key_bytes, False)
         lines.append("|".join((name, data.hex(), width, height, "", "", rgba, "16")))
+        packed = (directory / f"{name}_compressed.png").read_bytes()
+        modes, blocks, block_type = check_structure(packed, *geometry, bytes.fromhex(palette), key_bytes, True)
+        lines.append("|".join((name + "_compressed", packed.hex(), width, height, "", "", rgba, "16")))
+        filters.update(modes)
+        if width == "65535":
+            assert block_type == 1 and len(packed) < len(data) // 10
+            print(f"Repetitive grayscale PNG: {len(data)} -> {len(packed)} bytes")
+        if width == "320":
+            assert blocks >= 2 and block_type == 0
+            print(f"Random RGBA PNG: {len(packed)} bytes across {blocks} compressed-mode IDAT chunks")
     oracle.write_text("\n".join(lines) + "\n", encoding="ascii")
-    print(f"PNG chunk and zlib structure matched in {len(lines)} encoder files")
+    assert filters == set(range(5))
+    print(f"PNG chunk and zlib structure matched in {len(lines)} files with filters {sorted(filters)}")
 
 
 if __name__ == "__main__":

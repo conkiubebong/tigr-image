@@ -3,7 +3,7 @@
 import fs
 import sys
 from hexcodec import hex_to_bytes
-from png_encoder import encode_png
+from png_encoder import encode_png, encode_png_compressed
 
 
 def _samples(hex: str) -> list[int]:
@@ -19,6 +19,12 @@ def _reject(width: int, height: int, color: int, depth: int, samples: list[int],
     rejected: bool = False
     try:
         encode_png(width, height, color, depth, samples, palette, transparency)
+    except ValueError:
+        rejected = True
+    assert rejected
+    rejected = False
+    try:
+        encode_png_compressed(width, height, color, depth, samples, palette, transparency)
     except ValueError:
         rejected = True
     assert rejected
@@ -50,14 +56,22 @@ def main(path: str) -> None:
             parts: list[str] = row.split("|")
             assert len(parts) == 10
             print("encode", parts[0])
-            png: list[int] = encode_png(int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4]),
-                                        _samples(parts[6]), hex_to_bytes(parts[7]),
-                                        _samples(parts[8]), parts[5] == "1")
+            width: int = int(parts[1])
+            height: int = int(parts[2])
+            color: int = int(parts[3])
+            depth: int = int(parts[4])
+            adam7: bool = parts[5] == "1"
+            samples: list[int] = _samples(parts[6])
+            palette: list[int] = hex_to_bytes(parts[7])
+            key: list[int] = _samples(parts[8])
+            png: list[int] = encode_png(width, height, color, depth, samples, palette, key, adam7)
             fs.write_bytes(parts[0] + ".png", png)
+            compressed: list[int] = encode_png_compressed(width, height, color, depth, samples, palette, key, adam7)
+            fs.write_bytes(parts[0] + "_compressed.png", compressed)
             count += 1
-    assert count == 34
+    assert count == 35
     _negative_cases()
-    print("PASS 34 encoded PNG files and 15 input rejections")
+    print("PASS 35 PNG pairs and 15 input rejections in both modes")
 
 
 main(sys.argv[len(sys.argv) - 1])
