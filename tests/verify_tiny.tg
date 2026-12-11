@@ -1,0 +1,23 @@
+from png_decoder import decode_png_file, PngImage
+
+def main():
+    img: PngImage = decode_png_file("fixtures/tiny4x4.png")
+    print("error flag: " + str(img.error))
+    print("width: " + str(img.width))
+    print("height: " + str(img.height))
+    print("bpp: " + str(img.bpp))
+
+    xs: list[int] = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]
+    ys: list[int] = [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3]
+    i: int = 0
+    while i < len(xs):
+        x: int = xs[i]
+        y: int = ys[i]
+        r: int = img.pixel_r(x, y)
+        g: int = img.pixel_g(x, y)
+        b: int = img.pixel_b(x, y)
+        a: int = img.pixel_a(x, y)
+        print("(" + str(x) + "," + str(y) + "): R=" + str(r) + " G=" + str(g) + " B=" + str(b) + " A=" + str(a))
+        i = i + 1
+
+main()

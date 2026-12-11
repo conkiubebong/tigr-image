@@ -1,0 +1,33 @@
+# Module map
+
+Generated from the current .tg source tree for **tigr-image**.
+
+- Distribution/import identifiers: `png_decoder`
+
+## Source ownership
+
+- `png_decoder.tg`
+
+## Public API
+
+- `png_decoder.tg` — `channels_for_colortype(ct: int)`
+- `png_decoder.tg` — `chunk_type_code(data: list[int], pos: int)`
+- `png_decoder.tg` — `code4(b0: int, b1: int, b2: int, b3: int)`
+- `png_decoder.tg` — `crc32_range(data: list[int], start: int, count: int)`
+- `png_decoder.tg` — `decode_png_file(path: str)`
+- `png_decoder.tg` — `decode_png(raw: list[int])`
+- `png_decoder.tg` — `iabs(v: int)`
+- `png_decoder.tg` — `paeth_predictor(a: int, b: int, c: int)`
+- `png_decoder.tg` — `pixel_a(self, x: int, y: int)`
+- `png_decoder.tg` — `pixel_b(self, x: int, y: int)`
+- `png_decoder.tg` — `pixel_g(self, x: int, y: int)`
+- `png_decoder.tg` — `pixel_r(self, x: int, y: int)`
+- `png_decoder.tg` — `read_u32be(data: list[int], i: int)`
+- `png_decoder.tg` — `unfilter_into(img: PngImage, filtered: list[int], width: int, height: int, bpp: int)`
+
+## Dependencies
+
+- `png_decoder.tg` → `crc32`
+- `png_decoder.tg` → `deflate`
+- `png_decoder.tg` → `fs`
+- `png_decoder.tg` → `hexcodec`
