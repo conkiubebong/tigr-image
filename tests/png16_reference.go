@@ -30,7 +30,12 @@ func check(fields []string) error {
 	var rgba []byte
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			pixel := color.NRGBA64Model.Convert(img.At(x, y)).(color.NRGBA64)
+			source := img.At(x, y)
+			pixel := color.NRGBA64Model.Convert(source).(color.NRGBA64)
+			if straight, ok := source.(color.NRGBA); ok {
+				pixel = color.NRGBA64{R: uint16(straight.R) * 257, G: uint16(straight.G) * 257,
+					B: uint16(straight.B) * 257, A: uint16(straight.A) * 257}
+			}
 			for _, sample := range []uint16{pixel.R, pixel.G, pixel.B, pixel.A} {
 				rgba = binary.BigEndian.AppendUint16(rgba, sample)
 			}
@@ -43,8 +48,16 @@ func check(fields []string) error {
 }
 
 func main() {
-	if len(os.Args) != 2 {
-		log.Fatal("usage: go run png16_reference.go REFERENCE.txt")
+	if len(os.Args) != 2 && len(os.Args) != 3 {
+		log.Fatal("usage: go run png16_reference.go REFERENCE.txt [COUNT]")
+	}
+	want := 14
+	if len(os.Args) == 3 {
+		var err error
+		want, err = strconv.Atoi(os.Args[2])
+		if err != nil || want < 1 {
+			log.Fatal("COUNT must be a positive integer")
+		}
 	}
 	ref, err := os.ReadFile(os.Args[1])
 	if err != nil {
@@ -61,8 +74,8 @@ func main() {
 		}
 		count++
 	}
-	if count != 14 {
-		log.Fatalf("verified %d PNG16 vectors, want 14", count)
+	if count != want {
+		log.Fatalf("verified %d RGBA16 vectors, want %d", count, want)
 	}
 	fmt.Printf("Go image/png: matched every RGBA16 sample in %d vectors\n", count)
 }

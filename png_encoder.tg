@@ -1,0 +1,191 @@
+"""Encode static PNG from row-major integer samples."""
+
+from adler32 import adler32_update
+from png_decoder import _ADAM_X, _ADAM_Y, _ADAM_DX, _ADAM_DY
+from png_decoder import IHDR_CODE, IDAT_CODE, IEND_CODE, _PLTE_CODE, _TRNS_CODE
+from png_decoder import channels_for_colortype, crc32_range
+
+_BLOCK_SIZE: int = 65535
+
+
+def _append_u32(output: list[int], value: int) -> None:
+    output.append((value >> 24) & 255)
+    output.append((value >> 16) & 255)
+    output.append((value >> 8) & 255)
+    output.append(value & 255)
+
+
+def _start_chunk(output: list[int], count: int, kind: int) -> int:
+    _append_u32(output, count)
+    start: int = len(output)
+    _append_u32(output, kind)
+    return start
+
+
+def _end_chunk(output: list[int], start: int) -> None:
+    _append_u32(output, crc32_range(output, start, len(output) - start))
+
+
+def _chunk(output: list[int], kind: int, payload: list[int]) -> None:
+    start: int = _start_chunk(output, len(payload), kind)
+    for byte in payload:
+        output.append(byte)
+    _end_chunk(output, start)
+
+
+class _StoredPng:
+    block: list[int]
+    checksum: int
+    first: bool
+
+    def __init__(self):
+        self.block = []
+        self.checksum = 1
+        self.first = True
+
+    def byte(self, output: list[int], value: int) -> None:
+        # A full buffered block may be the last one.
+        if len(self.block) == _BLOCK_SIZE:
+            self.flush(output, False)
+        self.block.append(value)
+
+    def flush(self, output: list[int], final: bool) -> None:
+        count: int = len(self.block)
+        length: int = count + 5
+        if self.first:
+            length += 2
+        if final:
+            length += 4
+        start: int = _start_chunk(output, length, IDAT_CODE)
+        if self.first:
+            output.append(0x78)
+            output.append(0x01)
+            self.first = False
+        output.append(1 if final else 0)
+        inverse: int = count ^ 65535
+        output.append(count & 255)
+        output.append(count >> 8)
+        output.append(inverse & 255)
+        output.append(inverse >> 8)
+        for value in self.block:
+            output.append(value)
+        self.checksum = adler32_update(self.checksum, self.block)
+        if final:
+            _append_u32(output, self.checksum)
+        _end_chunk(output, start)
+        self.block = []
+
+
+def _check_tables(color: int, depth: int, palette: list[int], transparency: list[int]) -> None:
+    entries: int = len(palette) // 3
+    if color == 3:
+        if entries < 1 or entries > (1 << depth) or len(palette) != 3 * entries:
+            raise ValueError("invalid PNG palette size")
+    elif entries != 0 or len(palette) != 0:
+        raise ValueError("palette requires indexed color")
+    for byte in palette:
+        if byte < 0 or byte > 255:
+            raise ValueError("PNG palette sample is not a byte")
+    if len(transparency) == 0:
+        return
+    if color == 3:
+        if len(transparency) > entries:
+            raise ValueError("PNG alpha table exceeds palette")
+        limit: int = 255
+        for alpha in transparency:
+            if alpha < 0 or alpha > limit:
+                raise ValueError("PNG palette alpha is not a byte")
+    elif color == 0 or color == 2:
+        if len(transparency) != channels_for_colortype(color):
+            raise ValueError("invalid PNG transparency key length")
+        limit: int = (1 << depth) - 1
+        for key in transparency:
+            if key < 0 or key > limit:
+                raise ValueError("PNG transparency key exceeds sample depth")
+    else:
+        raise ValueError("PNG color already contains alpha")
+
+
+def _write_pass(writer: _StoredPng, output: list[int], width: int, height: int, depth: int, channels: int,
+                samples: list[int], x0: int, y0: int, dx: int, dy: int) -> None:
+    if x0 >= width:
+        return
+    for y in range(y0, height, dy):
+        writer.byte(output, 0)
+        packed: int = 0
+        shift: int = 8
+        for x in range(x0, width, dx):
+            offset: int = (y * width + x) * channels
+            for channel in range(channels):
+                sample: int = samples[offset + channel]
+                if depth < 8:
+                    shift -= depth
+                    packed |= sample << shift
+                    if shift == 0:
+                        writer.byte(output, packed)
+                        packed = 0
+                        shift = 8
+                else:
+                    if depth == 16:
+                        writer.byte(output, sample >> 8)
+                    writer.byte(output, sample & 255)
+        if shift != 8:
+            writer.byte(output, packed)
+
+
+def encode_png(width: int, height: int, color: int, depth: int, samples: list[int],
+               palette: list[int] = [], transparency: list[int] = [], adam7: bool = False) -> list[int]:
+    """Encode a static PNG and return its bytes.
+
+    Supply row-major unsigned samples, one integer per encoded channel or
+    palette index. Color types 0, 2, 3, 4 and 6 are grayscale, RGB, indexed,
+    grayscale-alpha and RGBA. The indexed palette contains RGB byte triplets.
+    Optional transparency is an alpha byte table for indexed color or a full
+    sample key for grayscale or RGB. Set adam7 to interlace the output.
+    Invalid dimensions, formats, tables or samples raise ValueError.
+    """
+    channels: int = channels_for_colortype(color)
+    packed: bool = (color == 0 or color == 3) and (depth == 1 or depth == 2 or depth == 4)
+    wide: bool = depth == 16 and color != 3
+    if channels == 0 or (depth != 8 and not wide and not packed):
+        raise ValueError("unsupported PNG color type and depth")
+    if width < 1 or width > 2147483647 or height < 1 or height > 2147483647:
+        raise ValueError("invalid PNG dimensions")
+    if height > len(samples) // channels // width or len(samples) != width * height * channels:
+        raise ValueError("PNG sample count does not match dimensions")
+    _check_tables(color, depth, palette, transparency)
+    limit: int = len(palette) // 3 - 1 if color == 3 else (1 << depth) - 1
+    for sample in samples:
+        if sample < 0 or sample > limit:
+            raise ValueError("PNG sample exceeds its range")
+    output: list[int] = [137, 80, 78, 71, 13, 10, 26, 10]
+    header: int = _start_chunk(output, 13, IHDR_CODE)
+    _append_u32(output, width)
+    _append_u32(output, height)
+    output.append(depth)
+    output.append(color)
+    output.append(0)
+    output.append(0)
+    output.append(1 if adam7 else 0)
+    _end_chunk(output, header)
+    if len(palette) > 0:
+        _chunk(output, _PLTE_CODE, palette)
+    if len(transparency) > 0:
+        if color == 3:
+            _chunk(output, _TRNS_CODE, transparency)
+        else:
+            key_bytes: list[int] = []
+            for key in transparency:
+                key_bytes.append(key >> 8)
+                key_bytes.append(key & 255)
+            _chunk(output, _TRNS_CODE, key_bytes)
+    writer: _StoredPng = _StoredPng()
+    if adam7:
+        for index in range(7):
+            _write_pass(writer, output, width, height, depth, channels, samples,
+                        _ADAM_X[index], _ADAM_Y[index], _ADAM_DX[index], _ADAM_DY[index])
+    else:
+        _write_pass(writer, output, width, height, depth, channels, samples, 0, 0, 1, 1)
+    writer.flush(output, True)
+    _chunk(output, IEND_CODE, [])
+    return output

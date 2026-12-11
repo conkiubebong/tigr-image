@@ -1,0 +1,15 @@
+id: ONO-0535
+component: tigr-image
+objective: Encode static PNG at all standard color types and depths with optional Adam7.
+branch: main
+scope:
+  - png_encoder.tg
+  - tests/
+  - README.md
+  - MODULE_MAP.md
+  - planning/
+acceptance:
+  - Verify packed indices, integer channels and straight alpha against Go image/png.
+  - Verify PNG chunk CRCs, zlib output and stored block boundaries independently.
+  - Run on Windows x64 and Debian WSL x64 with interpreter and native compiler.
+publication: local main only unless the owner authorizes release

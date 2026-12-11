@@ -1,0 +1,63 @@
+"""Exercise the PNG writer with independent fixture parameters."""
+
+import fs
+import sys
+from hexcodec import hex_to_bytes
+from png_encoder import encode_png
+
+
+def _samples(hex: str) -> list[int]:
+    raw: list[int] = hex_to_bytes(hex)
+    out: list[int] = []
+    for offset in range(0, len(raw), 2):
+        out.append(raw[offset] * 256 + raw[offset + 1])
+    return out
+
+
+def _reject(width: int, height: int, color: int, depth: int, samples: list[int],
+            palette: list[int], transparency: list[int]) -> None:
+    rejected: bool = False
+    try:
+        encode_png(width, height, color, depth, samples, palette, transparency)
+    except ValueError:
+        rejected = True
+    assert rejected
+
+
+def _negative_cases() -> None:
+    _reject(0, 1, 0, 8, [], [], [])
+    _reject(2147483647, 2147483647, 6, 16, [], [], [])
+    _reject(1, 1, 3, 16, [0], [0, 0, 0], [])
+    _reject(1, 1, 5, 8, [0], [], [])
+    _reject(1, 1, 6, 8, [0, 0, 0], [], [])
+    _reject(1, 1, 0, 1, [2], [], [])
+    _reject(1, 1, 0, 16, [-1], [], [])
+    _reject(1, 1, 3, 1, [0], [], [])
+    _reject(1, 1, 3, 8, [1], [0, 0, 0], [])
+    _reject(1, 1, 3, 8, [0], [0, 0, 0], [0, 255])
+    _reject(1, 1, 3, 8, [0], [0, 0, 0], [256])
+    _reject(1, 1, 3, 8, [0], [0, 0, 256], [])
+    _reject(1, 1, 2, 16, [0, 0, 0], [], [0, 0])
+    _reject(1, 1, 0, 8, [0], [], [256])
+    _reject(1, 1, 4, 8, [0, 255], [], [0])
+
+
+def main(path: str) -> None:
+    rows: list[str] = fs.read_text(path).replace("\r\n", "\n").split("\n")
+    count: int = 0
+    for row in rows:
+        if row != "":
+            parts: list[str] = row.split("|")
+            assert len(parts) == 10
+            print("encode", parts[0])
+            png: list[int] = encode_png(int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4]),
+                                        _samples(parts[6]), hex_to_bytes(parts[7]),
+                                        _samples(parts[8]), parts[5] == "1")
+            fs.write_bytes(parts[0] + ".png", png)
+            count += 1
+    assert count == 34
+    _negative_cases()
+    print("PASS 34 encoded PNG files and 15 input rejections")
+
+
+main(sys.argv[len(sys.argv) - 1])

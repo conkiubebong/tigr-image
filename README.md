@@ -1,14 +1,15 @@
 # tigr-image
 
-Decode PNG images.
+Decode and encode static PNG images in Tigr.
 
 ## Capabilities
 
 - Decode indexed and grayscale PNGs at 1, 2, 4 or 8 bits, plus 8- and 16-bit grayscale-alpha, RGB and RGBA, and 16-bit grayscale. Both non-interlaced and Adam7 images are supported.
 - Reconstruct all five scanline filters, expand palettes and `tRNS`, and return row-major channels plus RGBA pixel accessors. Preserve 16-bit samples as big-endian byte pairs.
+- Encode all standard PNG color types and depths from integer samples. Emit optional Adam7 interlace, palettes and keyed transparency with stored DEFLATE blocks.
 - Validate chunk CRCs, zlib Adler-32 and reconstructed scanline sizes. Choose an explicit pixel cap with `decode_png_bounded`.
 
-Distribution `tigr-image` exposes `png_decoder`. It uses `tigr-checksums` and `tigr-deflate` with `tigr-bytesutil` as a transitive dependency. The interpreter and native builds are tested on Windows x64 and glibc Linux x64. Adam7, packed samples, 16-bit channels, transparency, bounded decoding, and zlib trailer validation are source previews using `tigr-deflate` with `inflate_bytes` (verified at `5eec543`).
+Distribution `tigr-image` exposes `png_decoder`. It uses `tigr-checksums` and `tigr-deflate` with `tigr-bytesutil` as a transitive dependency. The interpreter and native builds are tested on Windows x64 and glibc Linux x64. `png_encoder` is a source-preview import. For decoding, Adam7, packed samples, 16-bit channels, transparency, bounded decoding, and zlib trailer validation are source previews using `tigr-deflate` with `inflate_bytes` (verified at `5eec543`).
 
 ## Install
 
@@ -80,6 +81,25 @@ assert img.pixel_a(0, 0) == 0x5381
 assert img.pixels == [0, 0, 0x53, 0x81]
 ```
 
+## Encode a PNG
+
+For a source checkout, make both `png_encoder.tg` and `png_decoder.tg` available to the build. The following example writes an interlaced 2×1 RGBA image.
+
+```tigr
+from png_encoder import encode_png
+from png_decoder import decode_png
+import fs
+
+pixels: list[int] = [255, 0, 0, 128, 0, 0, 255, 255]
+png: list[int] = encode_png(2, 1, 6, 8, pixels, [], [], True)
+fs.write_bytes("example.png", png)
+assert decode_png(png).pixels == pixels
+```
+
+`encode_png(width, height, color, depth, samples, palette=[], transparency=[], adam7=False)` returns PNG bytes or raises `ValueError` for invalid input. It consumes one integer per sample or index, including values through 65535 for depth 16. For indexed images, `palette` contains consecutive RGB byte triplets and `transparency` contains optional alpha bytes. For grayscale or RGB, `transparency` identifies one transparent sample or color. Grayscale-alpha and RGBA take alpha from `samples`.
+
+The encoder uses filter None and stored DEFLATE blocks. It produces valid PNG files without compressing pixel data or generating color profiles.
+
 ## Test
 
 Run `python tests/reference_png.py REFERENCE.txt` with Pillow to generate the comparison corpus and `fixtures/tiny4x4.png` beside the output file. Run `go run tests/png16_reference.go REFERENCE.txt` to verify all 14 valid PNG16 vectors against Go's `image/png`. Check out the dependencies alongside this repo before building the runner.
@@ -88,6 +108,8 @@ Run `python tests/reference_png.py REFERENCE.txt` with Pillow to generate the co
 daomai build tests/verify_tiny.tg --path . --path ../tigr-bytesutil --path ../tigr-bytesutil/bytes_utils/exports --path ../tigr-checksums --path ../tigr-checksums/checksums/exports --path ../tigr-deflate --release -o module-test
 ./module-test
 ```
+
+Generate encoder cases with `python tests/encode_fixture.py INPUTS.txt`. Build `tests/png_encode.tg` with the same paths and run it from an empty test directory with the absolute path to `INPUTS.txt`. Then run `python tests/encode_fixture.py INPUTS.txt --verify PNG_DIR ORACLE.txt` to check the chunk and zlib structure, and `go run tests/png16_reference.go ORACLE.txt 34` to check pixel values with Go.
 
 On Windows use `module-test.exe` for the output and executable. Build `tests/png_modes.tg` with the same paths and run it with the path to `REFERENCE.txt` for the full source-preview fixture.
 
@@ -121,7 +143,7 @@ Import the following API from `png_decoder`. Pixel accessor coordinates start at
 
 ## Decoder scope
 
-Packed grayscale expands to 8-bit luminance, and palette indices expand to 8-bit RGB or RGBA. Each 16-bit channel occupies two bytes in big-endian order in `pixels`. Accessors return samples in `0..255` or `0..65535` according to `sample_depth`. A valid `tRNS` chunk adds an alpha channel and matches the complete grayscale or RGB key at the source depth. Palette entries beyond its alpha table receive 255. Samples are returned without color correction. APNG animation, streaming and encoding remain outside this scope. See the [W3C PNG specification](https://www.w3.org/TR/png-3/).
+Packed grayscale expands to 8-bit luminance, and palette indices expand to 8-bit RGB or RGBA. Each 16-bit channel occupies two bytes in big-endian order in `pixels`. Accessors return samples in `0..255` or `0..65535` according to `sample_depth`. A valid `tRNS` chunk adds an alpha channel and matches the complete grayscale or RGB key at the source depth. Palette entries beyond its alpha table receive 255. Samples are returned without color correction. APNG animation and streaming remain outside this scope. See the [W3C PNG specification](https://www.w3.org/TR/png-3/).
 
 ## Module map
 
