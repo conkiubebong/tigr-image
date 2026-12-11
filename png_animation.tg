@@ -1,0 +1,248 @@
+"""Decode APNG frame controls and composite frames onto a straight-alpha RGBA canvas."""
+
+from png_decoder import PngImage, decode_png_bounded, code4, chunk_type_code, read_u32be
+from png_decoder import IDAT_CODE, IEND_CODE, _PLTE_CODE, _TRNS_CODE
+from png_decoder import _Raster, _decode_raster, _read_transparency, _u16be, channels_for_colortype
+
+_ACTL: int = code4(97, 99, 84, 76)
+_FCTL: int = code4(102, 99, 84, 76)
+_FDAT: int = code4(102, 100, 65, 84)
+_DISPOSE_NONE: int = 0
+_DISPOSE_BACKGROUND: int = 1
+_DISPOSE_PREVIOUS: int = 2
+_BLEND_OVER: int = 1
+
+
+class ApngFrame:
+    """A full row-major RGBA canvas and its display delay in seconds as a fraction."""
+
+    delay_num: int
+    delay_den: int
+    pixels: list[int]
+
+    def __init__(self, delay_num: int, delay_den: int, pixels: list[int]):
+        """Initialize a frame with the supplied canvas samples."""
+        self.delay_num = delay_num
+        self.delay_den = delay_den
+        self.pixels = pixels
+
+
+class ApngAnimation:
+    """Canvas dimensions, output channel depth, play count and display-order frames."""
+
+    width: int
+    height: int
+    sample_depth: int
+    plays: int
+    frames: list[ApngFrame]
+
+    def __init__(self):
+        """Initialize an empty animation."""
+        self.width = 0
+        self.height = 0
+        self.sample_depth = 0
+        self.plays = 0
+        self.frames = []
+
+
+class _FrameControl:
+    x: int
+    y: int
+    width: int
+    height: int
+    delay_num: int
+    delay_den: int
+    dispose: int
+    blend: int
+    active: bool
+
+    def __init__(self):
+        self.x = 0
+        self.y = 0
+        self.width = 0
+        self.height = 0
+        self.delay_num = 0
+        self.delay_den = 100
+        self.dispose = 0
+        self.blend = 0
+        self.active = False
+
+    def read(self, raw: list[int], start: int, width: int, height: int) -> None:
+        self.width = read_u32be(raw, start + 4)
+        self.height = read_u32be(raw, start + 8)
+        self.x = read_u32be(raw, start + 12)
+        self.y = read_u32be(raw, start + 16)
+        if self.width < 1 or self.height < 1 or self.x + self.width > width or self.y + self.height > height:
+            raise ValueError("APNG frame is outside the canvas")
+        self.delay_num = _u16be(raw, start + 20)
+        self.delay_den = _u16be(raw, start + 22)
+        if self.delay_den == 0:
+            self.delay_den = 100
+        self.dispose = raw[start + 24]
+        self.blend = raw[start + 25]
+        if self.dispose > _DISPOSE_PREVIOUS or self.blend > _BLEND_OVER:
+            raise ValueError("invalid APNG disposal or blend operation")
+        self.active = True
+
+
+def _preflight(raw: list[int], animation: ApngAnimation, max_output_pixels: int) -> int:
+    if len(raw) < 33 or max_output_pixels < 1:
+        raise ValueError("missing APNG header or invalid pixel budget")
+    for byte in raw:
+        if byte < 0 or byte > 255:
+            raise ValueError("APNG input item is not a byte")
+    animation.width = read_u32be(raw, 16)
+    animation.height = read_u32be(raw, 20)
+    # Bound canvas RGBA indexing and the aggregate rendered frame allocation.
+    limit: int = min(max_output_pixels, 1024819115206086200)
+    if animation.width < 1 or animation.height < 1 or animation.width > limit // animation.height:
+        raise ValueError("APNG canvas exceeds pixel budget")
+    pos: int = 33
+    while len(raw) - pos >= 12:
+        size: int = read_u32be(raw, pos)
+        kind: int = chunk_type_code(raw, pos + 4)
+        if size > len(raw) - pos - 12 or kind == IDAT_CODE or kind == IEND_CODE:
+            break
+        if kind == _ACTL and size == 8:
+            count: int = read_u32be(raw, pos + 8)
+            if count < 1 or count > limit // animation.width // animation.height:
+                raise ValueError("APNG frame count exceeds pixel budget")
+            animation.plays = read_u32be(raw, pos + 12)
+            return count
+        pos += 12 + size
+    raise ValueError("missing APNG animation control before IDAT")
+
+
+def _blend(canvas: list[int], offset: int, source: PngImage, x: int, y: int, mode: int, max_value: int) -> None:
+    alpha: int = source.pixel_a(x, y)
+    if mode == _BLEND_OVER and alpha == 0:
+        return
+    red: int = source.pixel_r(x, y)
+    green: int = source.pixel_g(x, y)
+    blue: int = source.pixel_b(x, y)
+    if mode == _BLEND_OVER and alpha < max_value and canvas[offset + 3] != 0:
+        src_weight: int = alpha * max_value
+        dst_weight: int = canvas[offset + 3] * (max_value - alpha)
+        total: int = src_weight + dst_weight
+        red = (red * src_weight + canvas[offset] * dst_weight + total // 2) // total
+        green = (green * src_weight + canvas[offset + 1] * dst_weight + total // 2) // total
+        blue = (blue * src_weight + canvas[offset + 2] * dst_weight + total // 2) // total
+        alpha = (total + max_value // 2) // max_value
+    canvas[offset] = red
+    canvas[offset + 1] = green
+    canvas[offset + 2] = blue
+    canvas[offset + 3] = alpha
+
+
+def _render(animation: ApngAnimation, canvas: list[int], frame: _FrameControl, image: PngImage) -> None:
+    dispose: int = frame.dispose
+    if dispose == _DISPOSE_PREVIOUS and len(animation.frames) == 0:
+        dispose = _DISPOSE_BACKGROUND
+    max_value: int = 65535 if animation.sample_depth == 16 else 255
+    saved: list[int] = []
+    for y in range(frame.height):
+        for x in range(frame.width):
+            offset: int = ((frame.y + y) * animation.width + frame.x + x) * 4
+            if dispose == _DISPOSE_PREVIOUS:
+                for channel in range(4):
+                    saved.append(canvas[offset + channel])
+            _blend(canvas, offset, image, x, y, frame.blend, max_value)
+    snapshot: list[int] = canvas[:]
+    displayed: ApngFrame = ApngFrame(frame.delay_num, frame.delay_den, snapshot)
+    animation.frames.append(displayed)
+    if dispose != _DISPOSE_NONE:
+        for y in range(frame.height):
+            for x in range(frame.width):
+                offset: int = ((frame.y + y) * animation.width + frame.x + x) * 4
+                for channel in range(4):
+                    canvas[offset + channel] = saved[(y * frame.width + x) * 4 + channel] if dispose == _DISPOSE_PREVIOUS else 0
+    frame.active = False
+
+
+def _render_fdat(animation: ApngAnimation, canvas: list[int], frame: _FrameControl, raw: list[int],
+                 raster: _Raster, data: list[int]) -> None:
+    image: PngImage = PngImage()
+    image.width = frame.width
+    image.height = frame.height
+    _decode_raster(image, data, raw, raster, raw[28], len(data))
+    if image.error != 0:
+        raise ValueError("invalid APNG frame image data")
+    _render(animation, canvas, frame, image)
+
+
+def _frames(raw: list[int], animation: ApngAnimation, expected: int, default_image: PngImage) -> None:
+    canvas: list[int] = []
+    for index in range(animation.width * animation.height * 4):
+        canvas.append(0)
+    raster: _Raster = _Raster(raw[25], raw[24], channels_for_colortype(raw[25]))
+    control: _FrameControl = _FrameControl()
+    data: list[int] = []
+    pos: int = 33
+    sequence: int = 0
+    saw_actl: bool = False
+    saw_idat: bool = False
+    # The static decoder already verified all input chunk bounds and CRCs.
+    while pos < len(raw):
+        size: int = read_u32be(raw, pos)
+        kind: int = chunk_type_code(raw, pos + 4)
+        start: int = pos + 8
+        if kind == _ACTL:
+            if saw_actl or saw_idat or size != 8:
+                raise ValueError("invalid APNG animation control")
+            saw_actl = True
+        elif kind == _FCTL:
+            if not saw_actl or size != 26 or read_u32be(raw, start) != sequence:
+                raise ValueError("invalid APNG frame control or sequence")
+            if control.active:
+                if not saw_idat:
+                    raise ValueError("multiple APNG frame controls before IDAT")
+                _render_fdat(animation, canvas, control, raw, raster, data)
+                data.clear()
+            if len(animation.frames) == expected:
+                raise ValueError("more APNG frames than declared")
+            sequence += 1
+            control.read(raw, start, animation.width, animation.height)
+        elif kind == IDAT_CODE and not saw_idat:
+            saw_idat = True
+            if control.active:
+                if control.width != animation.width or control.height != animation.height:
+                    raise ValueError("IDAT frame must cover the APNG canvas")
+                _render(animation, canvas, control, default_image)
+        elif kind == _FDAT:
+            if not saw_idat or not control.active or size < 4 or read_u32be(raw, start) != sequence:
+                raise ValueError("invalid APNG frame data or sequence")
+            sequence += 1
+            for index in range(start + 4, start + size):
+                data.append(raw[index])
+        elif kind == _PLTE_CODE:
+            raster.palette_start = start
+            raster.palette_entries = size // 3
+        elif kind == _TRNS_CODE:
+            if not _read_transparency(raw, start, size, raster):
+                raise ValueError("invalid APNG transparency")
+        elif kind == IEND_CODE:
+            if control.active:
+                _render_fdat(animation, canvas, control, raw, raster, data)
+            if len(animation.frames) != expected:
+                raise ValueError("APNG frame count differs from animation control")
+            return
+        pos = start + size + 4
+
+
+def decode_apng(raw: list[int], max_output_pixels: int) -> ApngAnimation:
+    """Return displayed canvases for a complete APNG byte buffer.
+
+    The cap counts canvas width times height times the declared number of frames.
+    Each frame stores four integer samples per pixel at the animation sample
+    depth, with straight alpha. A play count of zero means indefinite looping.
+    A separate static fallback image is excluded from the frame list. Invalid
+    PNG, invalid animation control or excess output raises ValueError.
+    """
+    animation: ApngAnimation = ApngAnimation()
+    count: int = _preflight(raw, animation, max_output_pixels)
+    default_image: PngImage = decode_png_bounded(raw, animation.width * animation.height)
+    if default_image.error != 0:
+        raise ValueError("invalid APNG static image")
+    animation.sample_depth = default_image.sample_depth
+    _frames(raw, animation, count, default_image)
+    return animation

@@ -1,0 +1,64 @@
+"""Check APNG RGBA canvases, timing, frame counts and failure behavior."""
+
+import fs
+import sys
+from hexcodec import hex_to_bytes
+from png_animation import ApngAnimation, decode_apng
+
+
+def _reject(data: list[int], cap: int) -> None:
+    failed: bool = False
+    try:
+        decode_apng(data, cap)
+    except ValueError:
+        failed = True
+    assert failed
+
+
+def _verify(row: str) -> bool:
+    fields: list[str] = row.split("|")
+    data: list[int] = hex_to_bytes(fields[1])
+    if len(fields) == 2:
+        _reject(data, 1000)
+        return False
+    width: int = int(fields[2])
+    height: int = int(fields[3])
+    depth: int = int(fields[4])
+    delays: list[str] = fields[6].split(",")
+    limit: int = width * height * len(delays)
+    animation: ApngAnimation = decode_apng(data, limit)
+    assert animation.width == width and animation.height == height and animation.sample_depth == depth
+    assert animation.plays == int(fields[5]) and len(animation.frames) == len(delays)
+    rgba: list[int] = hex_to_bytes(fields[7])
+    samples: list[int] = []
+    stride: int = 2 if depth == 16 else 1
+    for offset in range(0, len(rgba), stride):
+        samples.append(rgba[offset] * 256 + rgba[offset + 1] if depth == 16 else rgba[offset])
+    for index in range(len(delays)):
+        delay: list[str] = delays[index].split("/")
+        assert animation.frames[index].delay_num == int(delay[0])
+        assert animation.frames[index].delay_den == int(delay[1])
+        assert len(animation.frames[index].pixels) == width * height * 4
+        for channel in range(width * height * 4):
+            assert animation.frames[index].pixels[channel] == samples[index * width * height * 4 + channel]
+    _reject(data, limit - 1)
+    return True
+
+
+def main(path: str) -> None:
+    valid: int = 0
+    invalid: int = 0
+    rows: list[str] = fs.read_text(path).replace("\r\n", "\n").split("\n")
+    for row in rows:
+        if row != "":
+            fields: list[str] = row.split("|")
+            print("APNG", fields[0])
+            if _verify(row):
+                valid += 1
+            else:
+                invalid += 1
+    assert valid == 6 and invalid == 20
+    print("PASS 6 APNGs, 20 malformed inputs and per-animation pixel caps")
+
+
+main(sys.argv[len(sys.argv) - 1])

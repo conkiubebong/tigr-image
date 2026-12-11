@@ -1,0 +1,17 @@
+id: ONO-0538
+component: tigr-image
+objective: Decode APNG display canvases, delays and play count with bounded allocation.
+branch: main
+scope:
+  - png_animation.tg
+  - png_decoder.tg
+  - tests/
+  - README.md
+  - MODULE_MAP.md
+  - planning/
+acceptance:
+  - Verify SOURCE and OVER, all disposal modes, offsets and separate default image behavior.
+  - Verify split frame data and inherited 8-bit indexed or 16-bit image metadata.
+  - Reject bad frame control, frame data, ordering, CRCs and pixel budget.
+  - Compare frame output with independent reference data on Windows x64 and Debian WSL x64.
+publication: local main only unless the owner authorizes release

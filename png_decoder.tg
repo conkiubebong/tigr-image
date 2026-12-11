@@ -1,4 +1,4 @@
-"""Decode packed and 8-bit PNG scanlines from integer byte lists."""
+"""Decode static PNG scanlines from integer byte lists."""
 
 import fs as png_fs
 from adler32 import adler32
@@ -415,11 +415,16 @@ def _decode(raw: list[int], img: PngImage, max_pixels: int) -> None:
     if last_idat < 0:
         img.error = 1
         return
-    img.bpp = 3 if color == 3 else channels
+    _decode_raster(img, idat, raw, raster, interlace, last_idat)
+
+
+def _decode_raster(img: PngImage, idat: list[int], raw: list[int], raster: _Raster,
+                   interlace: int, last_idat: int) -> None:
+    img.bpp = 3 if raster.color == 3 else raster.channels
     if raster.trns_start >= 0:
         img.bpp += 1
-    img.sample_depth = 16 if wide else 8
-    if wide:
+    img.sample_depth = 16 if raster.depth == 16 else 8
+    if img.sample_depth == 16:
         img.bpp *= 2
     _inflate_checked(img, idat, raw, raster, interlace, last_idat)
 

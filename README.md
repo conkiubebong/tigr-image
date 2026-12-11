@@ -1,15 +1,16 @@
 # tigr-image
 
-Decode and encode static PNG images in Tigr.
+Decode and encode PNG and decode animated PNG in Tigr.
 
 ## Capabilities
 
 - Decode indexed and grayscale PNGs at 1, 2, 4 or 8 bits, plus 8- and 16-bit grayscale-alpha, RGB and RGBA, and 16-bit grayscale. Both non-interlaced and Adam7 images are supported.
 - Reconstruct all five scanline filters, expand palettes and `tRNS`, and return row-major channels plus RGBA pixel accessors. Preserve 16-bit samples as big-endian byte pairs.
 - Encode all standard PNG color types and depths from integer samples. Emit optional Adam7 interlace, palettes and keyed transparency. Choose stored blocks or adaptive filters and Tigr DEFLATE compression.
+- Decode APNG into display-order straight-alpha RGBA canvases, retaining frame delays and the play count. Handle both participating and separate default images.
 - Validate chunk CRCs, zlib Adler-32 and reconstructed scanline sizes. Choose an explicit pixel cap with `decode_png_bounded`.
 
-Distribution `tigr-image` exposes `png_decoder`. It uses `tigr-checksums` and `tigr-deflate` with `tigr-bytesutil` as a transitive dependency. The interpreter and native builds are tested on Windows x64 and glibc Linux x64. `png_encoder` is a source-preview import. It requires `tigr-deflate` with `deflate_encoder` (verified at `c47da47`). For decoding, Adam7, packed samples, 16-bit channels, transparency, bounded decoding, and zlib trailer validation are source previews using `tigr-deflate` with `inflate_bytes` (verified at `5eec543`).
+Distribution `tigr-image` exposes `png_decoder`. It uses `tigr-checksums` and `tigr-deflate` with `tigr-bytesutil` as a transitive dependency. The interpreter and native builds are tested on Windows x64 and glibc Linux x64. `png_encoder` and `png_animation` are source-preview imports. It requires `tigr-deflate` with `deflate_encoder` (verified at `c47da47`). For decoding, Adam7, packed samples, 16-bit channels, transparency, bounded decoding, and zlib trailer validation are source previews using `tigr-deflate` with `inflate_bytes` (verified at `5eec543`).
 
 ## Install
 
@@ -100,6 +101,24 @@ assert decode_png(png).pixels == pixels
 
 `encode_png` uses filter None and stored DEFLATE blocks. `encode_png_compressed` accepts the same arguments. It selects a filter per scanline by the sum of residual magnitudes and buffers the filtered raster for fixed-Huffman DEFLATE compression with a stored fallback. Both generate a single zlib stream across the image's IDAT chunks.
 
+## Decode an animation
+
+Save this example as `app.tg` next to `included.png` from `python tests/reference_apng.py TEST_DIR`, with `png_animation.tg` and `png_decoder.tg` available on the import path.
+
+```tigr
+import fs
+from png_animation import decode_apng
+
+raw: list[int] = fs.read_bytes("included.png")
+animation = decode_apng(raw, 48)
+assert animation.width == 4 and animation.height == 3
+assert animation.plays == 3 and len(animation.frames) == 4
+assert animation.frames[0].delay_num == 1 and animation.frames[0].delay_den == 5
+assert animation.frames[0].pixels[0] == 170
+```
+
+`decode_apng(raw, max_output_pixels)` raises `ValueError` for invalid input or if canvas width × height × frame count exceeds the budget. The result contains `width`, `height`, `sample_depth` (8 or 16), `plays` (zero means indefinite) and `frames`. Each frame holds four integer samples per canvas pixel and an exact delay fraction in seconds. Blending rounds encoded samples to the nearest integer. A separate static fallback is excluded from the animation. The API buffers all displayed frames.
+
 ## Test
 
 Run `python tests/reference_png.py REFERENCE.txt` with Pillow to generate the comparison corpus and `fixtures/tiny4x4.png` beside the output file. Run `go run tests/png16_reference.go REFERENCE.txt` to verify all 14 valid PNG16 vectors against Go's `image/png`. Check out the dependencies alongside this repo before building the runner.
@@ -110,6 +129,8 @@ daomai build tests/verify_tiny.tg --path . --path ../tigr-bytesutil --path ../ti
 ```
 
 Generate encoder cases with `python tests/encode_fixture.py INPUTS.txt`. Build `tests/png_encode.tg` with the same paths and run it from an empty test directory with the absolute path to `INPUTS.txt`. Then run `python tests/encode_fixture.py INPUTS.txt --verify PNG_DIR ORACLE.txt` to check the chunk and zlib structure, and `go run tests/png16_reference.go ORACLE.txt 70` to check pixel values with Go.
+
+Generate the APNG corpus using `python tests/reference_apng.py TEST_DIR`. Build `tests/apng_cases.tg` with the same paths and run it with `TEST_DIR/reference.txt`. Run `python tests/reference_apng.py TEST_DIR --ffmpeg PATH_TO_FFMPEG` for the independent canvas comparison. FFmpeg uses an equivalent transparent initial frame for the separate-default vector and the rational reference covers 16-bit OVER.
 
 On Windows use `module-test.exe` for the output and executable. Build `tests/png_modes.tg` with the same paths and run it with the path to `REFERENCE.txt` for the full source-preview fixture.
 
@@ -143,7 +164,7 @@ Import the following API from `png_decoder`. Pixel accessor coordinates start at
 
 ## Decoder scope
 
-Packed grayscale expands to 8-bit luminance, and palette indices expand to 8-bit RGB or RGBA. Each 16-bit channel occupies two bytes in big-endian order in `pixels`. Accessors return samples in `0..255` or `0..65535` according to `sample_depth`. A valid `tRNS` chunk adds an alpha channel and matches the complete grayscale or RGB key at the source depth. Palette entries beyond its alpha table receive 255. Samples are returned without color correction. APNG animation and streaming remain outside this scope. See the [W3C PNG specification](https://www.w3.org/TR/png-3/).
+Packed grayscale expands to 8-bit luminance, and palette indices expand to 8-bit RGB or RGBA. Each 16-bit channel occupies two bytes in big-endian order in `pixels`. Accessors return samples in `0..255` or `0..65535` according to `sample_depth`. A valid `tRNS` chunk adds an alpha channel and matches the complete grayscale or RGB key at the source depth. Palette entries beyond its alpha table receive 255. Samples are returned without color correction. APNG encoding, streaming and color management remain outside this scope. See the [W3C PNG specification](https://www.w3.org/TR/png-3/).
 
 ## Module map
 
