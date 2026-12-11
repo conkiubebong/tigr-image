@@ -128,6 +128,61 @@ def rgb_key_cases():
     yield ("rgb_mask_key", data.hex(), 2, 1, 4, rgba.hex(), rgba.hex())
 
 
+def wide_cases():
+    for color, channels, keyed in [(0, 1, False), (0, 1, True), (2, 3, False),
+                                   (2, 3, True), (4, 2, False), (6, 4, False)]:
+        for interlace in (0, 1):
+            yield wide_case(color, channels, keyed, interlace, 9, 11)
+    yield wide_case(4, 2, False, 1, 1, 1)
+    yield wide_case(6, 4, False, 1, 2, 3)
+
+
+def wide_case(color, channels, keyed, interlace, width, height):
+    key = (0x1234, 0x5689, 0xABCD)[:channels]
+    samples = [tuple((x * 7907 + y * 3529 + ch * 0x5381) % 65536 for ch in range(channels))
+               for y in range(height) for x in range(width)]
+    if keyed:
+        # Only the exact key is transparent. Exercise matching high or low bytes
+        # in every keyed channel independently.
+        samples[0] = key
+        for ch in range(channels):
+            for index, delta in enumerate((1, 256)):
+                pixel = list(key)
+                pixel[ch] ^= delta
+                samples[1 + ch * 2 + index] = tuple(pixel)
+    if color in (4, 6) and len(samples) > 2:
+        for index, alpha in enumerate((0, 1, 65535)):
+            samples[index] = samples[index][:-1] + (alpha,)
+    wire = b"".join(struct.pack(">" + "H" * channels, *p) for p in samples)
+    ihdr = struct.pack(">IIBBBBB", width, height, 16, color, 0, 0, interlace)
+    prefix = chunk(b"tRNS", struct.pack(">" + "H" * channels, *key)) if keyed else b""
+    stream = zlib.compress(scanlines(width, height, 2 * channels, wire, interlace))
+    data = png_bytes(ihdr, stream, split=interlace != 0, prefix=prefix)
+    raw = bytearray()
+    rgba = bytearray()
+    for pixel in samples:
+        alpha = pixel[-1] if color in (4, 6) else 0 if keyed and pixel == key else 65535
+        output = pixel + (alpha,) if keyed else pixel
+        rgb = (pixel[0],) * 3 if color in (0, 4) else pixel[:3]
+        raw.extend(struct.pack(">" + "H" * len(output), *output))
+        rgba.extend(struct.pack(">4H", *rgb, alpha))
+    name = f"wide_{color}_{keyed}_{interlace}_{width}x{height}"
+    return (name, data.hex(), width, height, 2 * (channels + keyed), raw.hex(), rgba.hex(), 16)
+
+
+def invalid_wide_cases():
+    def ihdr(color):
+        return struct.pack(">IIBBBBB", 1, 1, 16, color, 0, 0, 0)
+
+    row = zlib.compress(bytes([0, 0x12, 0x34]))
+    return {
+        "wide_indexed": png_bytes(ihdr(3), row, prefix=chunk(b"PLTE", bytes(3))),
+        "wide_short_row": png_bytes(ihdr(0), zlib.compress(bytes([0, 0x12]))),
+        "wide_long_row": png_bytes(ihdr(0), zlib.compress(bytes([0, 0x12, 0x34, 0]))),
+        "wide_short_key": png_bytes(ihdr(0), row, prefix=chunk(b"tRNS", b"\x12")),
+    }
+
+
 def write_reference(path):
     reviews = []
     for mode, color, channels in [("L", 0, 1), ("LA", 4, 2), ("RGB", 2, 3), ("RGBA", 6, 4)]:
@@ -185,12 +240,16 @@ def write_reference(path):
     })
     for name, data in damaged.items():
         reviews.append((name, data.hex(), 0, 0, 0, "", ""))
+    reviews.extend(wide_cases())
+    for name, data in invalid_wide_cases().items():
+        reviews.append((name, data.hex(), 0, 0, 0, "", "", 16))
     path.write_text("".join("|".join(map(str, row)) + "\n" for row in reviews), encoding="ascii")
     tiny = path.parent / "fixtures" / "tiny4x4.png"
     tiny.parent.mkdir(exist_ok=True)
     pixels = bytes((i * 7) % 256 for i in range(64))
     tiny.write_bytes(png_bytes(header(4, 4, 6, 0), zlib.compress(scanlines(4, 4, 4, pixels, 0))))
     print(f"Pillow {__version__}: built 47 valid PNG vectors; generated {len(damaged)} rejection cases")
+    print("PNG16: generated 14 valid vectors and 4 rejection cases")
 
 
 if __name__ == "__main__":

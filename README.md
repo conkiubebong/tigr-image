@@ -4,11 +4,11 @@ Decode PNG images.
 
 ## Capabilities
 
-- Decode indexed and grayscale PNGs at 1, 2, 4 or 8 bits, plus 8-bit grayscale-alpha, RGB and RGBA. Both non-interlaced and Adam7 images are supported.
-- Reconstruct all five scanline filters, expand palettes and `tRNS`, and return row-major 8-bit channels plus RGBA pixel accessors.
+- Decode indexed and grayscale PNGs at 1, 2, 4 or 8 bits, plus 8- and 16-bit grayscale-alpha, RGB and RGBA, and 16-bit grayscale. Both non-interlaced and Adam7 images are supported.
+- Reconstruct all five scanline filters, expand palettes and `tRNS`, and return row-major channels plus RGBA pixel accessors. Preserve 16-bit samples as big-endian byte pairs.
 - Validate chunk CRCs, zlib Adler-32 and reconstructed scanline sizes. Choose an explicit pixel cap with `decode_png_bounded`.
 
-Distribution `tigr-image` exposes `png_decoder`. It uses `tigr-checksums` and `tigr-deflate` with `tigr-bytesutil` as a transitive dependency. The interpreter and native builds are tested on Windows x64 and glibc Linux x64. Adam7, packed samples, transparency, bounded decoding, and zlib trailer validation are source previews using `tigr-deflate` with `inflate_bytes` (verified at `5eec543`).
+Distribution `tigr-image` exposes `png_decoder`. It uses `tigr-checksums` and `tigr-deflate` with `tigr-bytesutil` as a transitive dependency. The interpreter and native builds are tested on Windows x64 and glibc Linux x64. Adam7, packed samples, 16-bit channels, transparency, bounded decoding, and zlib trailer validation are source previews using `tigr-deflate` with `inflate_bytes` (verified at `5eec543`).
 
 ## Install
 
@@ -67,9 +67,22 @@ assert img.pixel_r(0, 0) == 255 and img.pixel_a(0, 0) == 96
 assert img.pixel_b(1, 0) == 255 and img.pixel_a(1, 0) == 255
 ```
 
+## Decode 16-bit samples
+
+```tigr
+from hexcodec import hex_to_bytes
+from png_decoder import decode_png
+
+raw = hex_to_bytes("89504e470d0a1a0a0000000d4948445200000001000000011004000001928be0d700000001494441547876e684e6000000004944415435af061e0000000a494441549c636060086e0400012cab15679e000000024944415400d58a429be10000000049454e44ae426082")
+img = decode_png(raw)
+assert img.error == 0 and img.sample_depth == 16 and img.bpp == 4
+assert img.pixel_a(0, 0) == 0x5381
+assert img.pixels == [0, 0, 0x53, 0x81]
+```
+
 ## Test
 
-Run `python tests/reference_png.py REFERENCE.txt` with Pillow to generate the comparison corpus and `fixtures/tiny4x4.png` beside the output file. Check out the dependencies alongside this repo before building the runner.
+Run `python tests/reference_png.py REFERENCE.txt` with Pillow to generate the comparison corpus and `fixtures/tiny4x4.png` beside the output file. Run `go run tests/png16_reference.go REFERENCE.txt` to verify all 14 valid PNG16 vectors against Go's `image/png`. Check out the dependencies alongside this repo before building the runner.
 
 ```sh
 daomai build tests/verify_tiny.tg --path . --path ../tigr-bytesutil --path ../tigr-bytesutil/bytes_utils/exports --path ../tigr-checksums --path ../tigr-checksums/checksums/exports --path ../tigr-deflate --release -o module-test
@@ -89,14 +102,14 @@ Import the following API from `png_decoder`. Pixel accessor coordinates start at
 
 | Function | Purpose |
 | --- | --- |
-| `PngImage` | Holds `width`, `height`, `bpp` (bytes per pixel), `error` and row-major 8-bit `pixels`. Check `error == 0` before accessing pixels. |
+| `PngImage` | Holds `width`, `height`, `bpp` (bytes per pixel), `sample_depth` (8 or 16 on success), `error` and row-major `pixels`. Check `error == 0` before accessing pixels. |
 | `decode_png(raw)` | Decode PNG bytes. Malformed PNG or DEFLATE sets `error` and returns empty geometry. |
 | `decode_png_bounded(raw, max_pixels)` | Decode PNG bytes when width × height fits the caller's pixel cap. |
 | `decode_png_file(path)` | Read a PNG file through Tigr `fs` and decode it. |
 | `PngImage.pixel_r(x, y)` | Read red, or grayscale intensity in a grayscale image. |
 | `PngImage.pixel_g(x, y)` | Read green or grayscale intensity. |
 | `PngImage.pixel_b(x, y)` | Read blue or grayscale intensity. |
-| `PngImage.pixel_a(x, y)` | Read alpha in RGBA or grayscale-alpha, including expanded transparency. Return 255 for images with no alpha channel. |
+| `PngImage.pixel_a(x, y)` | Read alpha in RGBA or grayscale-alpha, including expanded transparency. Return 255 for opaque 8-bit formats or 65535 for opaque 16-bit formats. |
 | `paeth_predictor(a, b, c)` | Apply the PNG Paeth scanline predictor. |
 | `unfilter_into(img, filtered, width, height, bpp)` | Reconstruct scanlines for PNG filter types 0–4. |
 | `crc32_range(data, start, count)` | Compute CRC-32 over a complete byte range. |
@@ -108,7 +121,7 @@ Import the following API from `png_decoder`. Pixel accessor coordinates start at
 
 ## Decoder scope
 
-Grayscale is expanded to 8-bit luminance, and palette indices expand to RGB or RGBA. A valid `tRNS` chunk adds an alpha channel, with 255 for palette entries beyond its alpha table. Samples are returned without color correction. 16-bit samples, APNG animation, streaming and encoding remain outside this scope. See the [W3C PNG specification](https://www.w3.org/TR/png-3/).
+Packed grayscale expands to 8-bit luminance, and palette indices expand to 8-bit RGB or RGBA. Each 16-bit channel occupies two bytes in big-endian order in `pixels`. Accessors return samples in `0..255` or `0..65535` according to `sample_depth`. A valid `tRNS` chunk adds an alpha channel and matches the complete grayscale or RGB key at the source depth. Palette entries beyond its alpha table receive 255. Samples are returned without color correction. APNG animation, streaming and encoding remain outside this scope. See the [W3C PNG specification](https://www.w3.org/TR/png-3/).
 
 ## Module map
 

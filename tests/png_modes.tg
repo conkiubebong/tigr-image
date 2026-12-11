@@ -1,4 +1,4 @@
-"""Verify PNG native channels and RGBA accessors against Pillow."""
+"""Verify PNG native channels and RGBA accessors against reference samples."""
 
 import fs
 import sys
@@ -6,48 +6,55 @@ from hexcodec import hex_to_bytes
 from png_decoder import PngImage, decode_png, decode_png_bounded
 
 
-def _check(row: str) -> bool:
+def _expected_sample(rgba: list[int], sample: int, depth: int) -> int:
+    if depth == 16:
+        return rgba[sample * 2] * 256 + rgba[sample * 2 + 1]
+    return rgba[sample]
+
+
+def _check(row: str) -> int:
     fields: list[str] = row.split("|")
-    assert len(fields) == 7
+    assert len(fields) == 7 or len(fields) == 8
+    depth: int = int(fields[7]) if len(fields) == 8 else 8
+    category: int = 2 if depth == 16 else 0
     print("case", fields[0])
     raw: list[int] = hex_to_bytes(fields[1])
     width: int = int(fields[2])
     height: int = int(fields[3])
     if width == 0:
         bad: PngImage = decode_png_bounded(raw, 10000)
-        assert bad.error != 0 and bad.width == 0 and len(bad.pixels) == 0
-        return False
+        assert bad.error != 0 and bad.width == 0 and bad.height == 0
+        assert bad.sample_depth == 0 and bad.bpp == 0 and len(bad.pixels) == 0
+        return category + 1
     img: PngImage = decode_png_bounded(raw, width * height)
     assert img.error == 0 and img.width == width and img.height == height and img.bpp == int(fields[4])
+    assert img.sample_depth == depth
     expected: list[int] = hex_to_bytes(fields[5])
     assert img.pixels == expected
     rgba: list[int] = hex_to_bytes(fields[6])
     for y in range(height):
         for x in range(width):
             offset: int = (y * width + x) * 4
-            assert img.pixel_r(x, y) == rgba[offset]
-            assert img.pixel_g(x, y) == rgba[offset + 1]
-            assert img.pixel_b(x, y) == rgba[offset + 2]
-            assert img.pixel_a(x, y) == rgba[offset + 3]
+            assert img.pixel_r(x, y) == _expected_sample(rgba, offset + 0, depth)
+            assert img.pixel_g(x, y) == _expected_sample(rgba, offset + 1, depth)
+            assert img.pixel_b(x, y) == _expected_sample(rgba, offset + 2, depth)
+            assert img.pixel_a(x, y) == _expected_sample(rgba, offset + 3, depth)
     capped: PngImage = decode_png_bounded(raw, width * height - 1)
     assert capped.error != 0 and len(capped.pixels) == 0
     legacy: PngImage = decode_png(raw)
-    assert legacy.error == 0 and legacy.pixels == expected
-    return True
+    assert legacy.error == 0 and legacy.pixels == expected and legacy.sample_depth == depth
+    return category
 
 
 def main(path: str) -> None:
     rows: list[str] = fs.read_text(path).replace("\r\n", "\n").split("\n")
-    valid: int = 0
-    invalid: int = 0
+    counts: list[int] = [0, 0, 0, 0]
     for row in rows:
         if row != "":
-            if _check(row):
-                valid += 1
-            else:
-                invalid += 1
-    assert valid == 47 and invalid == 24
-    print("PASS 47 PNG vectors, 24 rejection cases and per-image pixel caps")
+            category: int = _check(row)
+            counts[category] += 1
+    assert counts == [47, 24, 14, 4]
+    print("PASS 47 earlier PNG vectors, 14 PNG16 vectors, 28 rejection cases and per-image caps")
 
 
 main(sys.argv[len(sys.argv) - 1])

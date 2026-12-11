@@ -1,0 +1,16 @@
+id: ONO-0534
+component: tigr-image
+objective: Preserve complete 16-bit PNG samples and match full-width tRNS keys.
+branch: main
+scope:
+  - png_decoder.tg
+  - tests/
+  - README.md
+  - MODULE_MAP.md
+  - planning/
+acceptance:
+  - Match Go image/png for every RGBA16 channel in 14 valid vectors.
+  - Check packed bytes, output sample depth, Adam7, split IDAT and exact 16-bit transparency.
+  - Reject malformed PNG16 vectors and preserve the earlier PNG corpus.
+  - Run the fixture and clean consumer examples with interpreter and native builds on Windows and WSL.
+publication: local main only unless the owner authorizes release

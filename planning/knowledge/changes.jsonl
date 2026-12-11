@@ -1,2 +1,3 @@
 {"ticket":"ONO-0532","summary":"Decode 8-bit Adam7 PNG with bounded binary DEFLATE, zlib trailer verification, validated chunk order and consistent grayscale accessors."}
 {"ticket":"ONO-0533","summary":"Decode packed indexed and grayscale PNG, expand PLTE/tRNS, and verify Adam7 and transparency against Pillow-backed vectors."}
+{"ticket":"ONO-0534","summary":"Preserve 16-bit PNG samples, compare full transparency keys and verify RGBA16 against Go image/png."}

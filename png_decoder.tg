@@ -19,6 +19,10 @@ def read_u32be(data: list[int], i: int) -> int:
     return data[i] * 16777216 + data[i + 1] * 65536 + data[i + 2] * 256 + data[i + 3]
 
 
+def _u16be(data: list[int], offset: int) -> int:
+    return data[offset] * 256 + data[offset + 1]
+
+
 def code4(b0: int, b1: int, b2: int, b3: int) -> int:
     """Pack four byte values in big-endian order."""
     return b0 * 16777216 + b1 * 65536 + b2 * 256 + b3
@@ -73,10 +77,15 @@ def channels_for_colortype(ct: int) -> int:
 
 
 class PngImage:
-    """Row-major 8-bit channels, or empty geometry when decoding fails."""
+    """Row-major channels at sample_depth bits, or empty geometry on failure.
+
+    Each 16-bit channel occupies two bytes in big-endian order. The pixel
+    accessors return full channel values and expect valid coordinates.
+    """
     width: int
     height: int
     bpp: int
+    sample_depth: int
     error: int
     pixels: list[int]
 
@@ -85,28 +94,37 @@ class PngImage:
         self.width = 0
         self.height = 0
         self.bpp = 0
+        self.sample_depth = 0
         self.error = 0
         self.pixels = []
 
+    def _sample(self, offset: int) -> int:
+        if self.sample_depth == 16:
+            return _u16be(self.pixels, offset)
+        return self.pixels[offset]
+
     def pixel_r(self, x: int, y: int) -> int:
         """Read red or grayscale intensity at valid coordinates."""
-        return self.pixels[(y * self.width + x) * self.bpp]
+        return self._sample((y * self.width + x) * self.bpp)
 
     def pixel_g(self, x: int, y: int) -> int:
         """Read green or grayscale intensity at valid coordinates."""
-        channel: int = 1 if self.bpp >= 3 else 0
-        return self.pixels[(y * self.width + x) * self.bpp + channel]
+        stride: int = 2 if self.sample_depth == 16 else 1
+        offset: int = stride if self.bpp >= 3 * stride else 0
+        return self._sample((y * self.width + x) * self.bpp + offset)
 
     def pixel_b(self, x: int, y: int) -> int:
         """Read blue or grayscale intensity at valid coordinates."""
-        channel: int = 2 if self.bpp >= 3 else 0
-        return self.pixels[(y * self.width + x) * self.bpp + channel]
+        stride: int = 2 if self.sample_depth == 16 else 1
+        offset: int = 2 * stride if self.bpp >= 3 * stride else 0
+        return self._sample((y * self.width + x) * self.bpp + offset)
 
     def pixel_a(self, x: int, y: int) -> int:
-        """Read alpha at valid coordinates, or 255 for an opaque format."""
-        if self.bpp == 4 or self.bpp == 2:
-            return self.pixels[(y * self.width + x) * self.bpp + self.bpp - 1]
-        return 255
+        """Read alpha, returning the maximum sample value for an opaque format."""
+        stride: int = 2 if self.sample_depth == 16 else 1
+        if self.bpp == 4 * stride or self.bpp == 2 * stride:
+            return self._sample((y * self.width + x) * self.bpp + self.bpp - stride)
+        return 65535 if stride == 2 else 255
 
 
 def _unfilter_at(img: PngImage, filtered: list[int], pos: int, stride: int, height: int, bpp: int) -> None:
@@ -191,7 +209,7 @@ def _filtered_size(width: int, height: int, raster: _Raster, interlace: int) -> 
 
 def _paint(img: PngImage, reduced: PngImage, raw: list[int], raster: _Raster,
            row: int, x: int, target: int) -> None:
-    if raster.color == 0 or raster.color == 3:
+    if raster.depth <= 8 and (raster.color == 0 or raster.color == 3):
         offset: int = x * raster.depth
         shift: int = 8 - raster.depth - offset % 8
         mask: int = (1 << raster.depth) - 1
@@ -212,12 +230,18 @@ def _paint(img: PngImage, reduced: PngImage, raw: list[int], raster: _Raster,
             if img.bpp == 2:
                 img.pixels[target + 1] = 0 if value == raster.red_key else 255
         return
-    start: int = row + x * raster.channels
-    for channel in range(raster.channels):
-        img.pixels[target + channel] = reduced.pixels[start + channel]
-    if raster.color == 2 and img.bpp == 4:
-        transparent: bool = img.pixels[target] == raster.red_key and img.pixels[target + 1] == raster.green_key and img.pixels[target + 2] == raster.blue_key
-        img.pixels[target + 3] = 0 if transparent else 255
+    stride: int = 2 if raster.depth == 16 else 1
+    pixel_bytes: int = raster.channels * stride
+    start: int = row + x * pixel_bytes
+    for byte in range(pixel_bytes):
+        img.pixels[target + byte] = reduced.pixels[start + byte]
+    if raster.trns_start >= 0:
+        transparent: bool = img._sample(target) == raster.red_key
+        if raster.color == 2:
+            transparent = transparent and img._sample(target + stride) == raster.green_key and img._sample(target + 2 * stride) == raster.blue_key
+        alpha: int = 0 if transparent else 255
+        for byte in range(stride):
+            img.pixels[target + pixel_bytes + byte] = alpha
 
 
 def _scatter(img: PngImage, filtered: list[int], raw: list[int], raster: _Raster,
@@ -242,7 +266,7 @@ def _scatter(img: PngImage, filtered: list[int], raw: list[int], raster: _Raster
 
 
 def _reconstruct(img: PngImage, filtered: list[int], raw: list[int], raster: _Raster, interlace: int) -> None:
-    if interlace == 0 and raster.depth == 8 and raster.color != 3 and raster.trns_start < 0:
+    if interlace == 0 and raster.depth >= 8 and raster.color != 3 and raster.trns_start < 0:
         _unfilter_at(img, filtered, 0, _row_bytes(img.width, raster), img.height, img.bpp)
         return
     for index in range(img.width * img.height * img.bpp):
@@ -262,15 +286,16 @@ def _reconstruct(img: PngImage, filtered: list[int], raw: list[int], raster: _Ra
 
 
 def _read_transparency(raw: list[int], start: int, size: int, raster: _Raster) -> bool:
+    mask: int = (1 << raster.depth) - 1
     if raster.color == 3:
         if raster.palette_start < 0 or size > raster.palette_entries:
             return False
     elif raster.color == 0 and size == 2:
-        raster.red_key = raw[start + 1] & ((1 << raster.depth) - 1)
+        raster.red_key = _u16be(raw, start) & mask
     elif raster.color == 2 and size == 6:
-        raster.red_key = raw[start + 1]
-        raster.green_key = raw[start + 3]
-        raster.blue_key = raw[start + 5]
+        raster.red_key = _u16be(raw, start) & mask
+        raster.green_key = _u16be(raw, start + 2) & mask
+        raster.blue_key = _u16be(raw, start + 4) & mask
     else:
         return False
     raster.trns_start = start
@@ -371,13 +396,15 @@ def _decode(raw: list[int], img: PngImage, max_pixels: int) -> None:
     color: int = raw[25]
     channels: int = channels_for_colortype(color)
     interlace: int = raw[28]
-    # At most five filtered bytes per pixel, including the row selectors.
-    safe_max: int = min(max_pixels, 1844674407370955161)
+    # Include the row selectors in the filtered byte count bound.
+    limit: int = 1024819115206086200 if depth == 16 else 1844674407370955161
+    safe_max: int = min(max_pixels, limit)
     if width < 1 or height < 1 or width > 2147483647 or height > 2147483647 or width > safe_max // height:
         img.error = 1
         return
     packed: bool = (color == 0 or color == 3) and (depth == 1 or depth == 2 or depth == 4)
-    if channels == 0 or (depth != 8 and not packed) or raw[26] != 0 or raw[27] != 0 or interlace > 1:
+    wide: bool = depth == 16 and color != 3
+    if channels == 0 or (depth != 8 and not packed and not wide) or raw[26] != 0 or raw[27] != 0 or interlace > 1:
         img.error = 1
         return
     img.width = width
@@ -391,6 +418,9 @@ def _decode(raw: list[int], img: PngImage, max_pixels: int) -> None:
     img.bpp = 3 if color == 3 else channels
     if raster.trns_start >= 0:
         img.bpp += 1
+    img.sample_depth = 16 if wide else 8
+    if wide:
+        img.bpp *= 2
     _inflate_checked(img, idat, raw, raster, interlace, last_idat)
 
 
@@ -402,6 +432,7 @@ def decode_png_bounded(raw: list[int], max_pixels: int) -> PngImage:
         img.width = 0
         img.height = 0
         img.bpp = 0
+        img.sample_depth = 0
         img.pixels = []
     return img
 

@@ -6,11 +6,11 @@ Install `tigr-image` with `daomai install tigr-image`. Public import `png_decode
 
 | Capability | API | Verified targets |
 | --- | --- | --- |
-| Decode and bound 1-, 2-, 4- and 8-bit PNG, including Adam7 | `decode_png`, `decode_png_bounded`, `decode_png_file` | Windows x64, glibc Linux x64 |
-| Expand PLTE and tRNS and inspect 8-bit channels through RGBA accessors | `PngImage`, `pixel_r`, `pixel_g`, `pixel_b`, `pixel_a` | Windows x64, glibc Linux x64 |
+| Decode and bound 1-, 2-, 4-, 8- and 16-bit PNG, including Adam7 | `decode_png`, `decode_png_bounded`, `decode_png_file` | Windows x64, glibc Linux x64 |
+| Expand PLTE and tRNS and inspect 8- or 16-bit channels through RGBA accessors | `PngImage.sample_depth`, `pixel_r`, `pixel_g`, `pixel_b`, `pixel_a` | Windows x64, glibc Linux x64 |
 | Reverse scanline filters and compute chunk integrity values | `unfilter_into`, `paeth_predictor`, `crc32_range` | Windows x64, glibc Linux x64 |
 
-The generated snapshot below predates bounded decoding, direct binary DEFLATE, and the current packed sample support.
+The generated snapshot below predates bounded decoding, direct binary DEFLATE, and packed samples and 16-bit channels.
 
 - Distribution/import identifiers: `png_decoder`
 
