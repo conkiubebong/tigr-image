@@ -4,10 +4,10 @@ Read and write PNG images in pure Tigr. The source package decodes PNG and APNG,
 
 ## Published decoder
 
-DaoMai installs the decoder from the current v0.1.6 archive.
+Install the v0.1.6 decoder with its pinned dependencies.
 
 ```sh
-daomai install tigr-image
+daomai install tigr-bytesutil-0.1.5 tigr-checksums-0.1.5 tigr-deflate-0.1.5 tigr-image-0.1.6
 ```
 
 Import it with `from png_decoder import PngImage, decode_png_file`. The release manifest lists Windows x64 and Linux x64 as verified targets.
