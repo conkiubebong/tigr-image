@@ -1,4 +1,4 @@
-name: GIF and TIFF conformance
+name: Image conformance
 
 on:
   push:
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: conkiubebong/tigr-deflate
-          ref: 370103c2c3a0adc5defe0c34cf6c9822c4edc126
+          ref: 362e0440c90763b3632e9eb1c9d5655eb4cf40ec
           path: deps/tigr-deflate
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -74,6 +74,8 @@ jobs:
             & "$env:RUNNER_TEMP/daomai.exe" build tests/gif_driver.tg --release --strict --path . --path tigr/compiler --target $target -o "dist/$target/gif-test$suffix"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             & "$env:RUNNER_TEMP/daomai.exe" build tests/gif_encode_driver.tg --release --strict --path . --path tigr/compiler --target $target -o "dist/$target/gif-encode-test$suffix"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$env:RUNNER_TEMP/daomai.exe" build tests/png_encode.tg --release --path . --path tigr/compiler --path deps/tigr-deflate --path deps/tigr-checksums/checksums --path deps/tigr-bytesutil --path deps/tigr-bytesutil/bytes_utils/exports --target $target -o "dist/$target/png-encode-test$suffix"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             & "$env:RUNNER_TEMP/daomai.exe" build tests/tiff_driver.tg --release --strict --path . --path tigr/compiler --path deps/tigr-deflate --path deps/tigr-checksums/checksums --path deps/tigr-bytesutil --path deps/tigr-bytesutil/bytes_utils/exports --target $target -o "dist/$target/tiff-test$suffix"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -136,12 +138,14 @@ jobs:
           executable="$PWD/dist/$TARGET/gif-test"
           encoder="$PWD/dist/$TARGET/gif-encode-test"
           tiff="$PWD/dist/$TARGET/tiff-test"
+          png="$PWD/dist/$TARGET/png-encode-test"
           if [[ "$TARGET" == windows-x64 ]]; then
             executable="$executable.exe"
             encoder="$encoder.exe"
             tiff="$tiff.exe"
+            png="$png.exe"
           fi
-          chmod +x "$executable" "$encoder" "$tiff"
+          chmod +x "$executable" "$encoder" "$tiff" "$png"
           if [[ "$TARGET" == macos-* ]]; then
             test "$(lipo -archs "$executable")" = "$(uname -m)"
             test "$(lipo -archs "$encoder")" = "$(uname -m)"
@@ -149,7 +153,14 @@ jobs:
             codesign --verify --strict "$executable"
             codesign --verify --strict "$encoder"
             codesign --verify --strict "$tiff"
+            codesign --verify --strict "$png"
           fi
+          png_cases="$RUNNER_TEMP/png-encoder"
+          mkdir -p "$png_cases"
+          fixture="$PWD/tests/encode_fixture.py"
+          python "$fixture" "$png_cases/manifest.txt"
+          (cd "$png_cases" && "$png" manifest.txt)
+          python "$fixture" "$png_cases/manifest.txt" --verify "$png_cases" "$png_cases/decoded.txt"
           if [[ "$TARGET" == linux-x64 ]]; then
             python -m pip install --no-deps imageio-ffmpeg==0.6.0
             ffmpeg="$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"
