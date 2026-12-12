@@ -3,7 +3,7 @@
 import fs
 import sys
 from hexcodec import hex_to_bytes
-from png_animation import ApngAnimation, decode_apng
+from image.png_animation import ApngAnimation, decode_apng
 
 
 def _reject(data: list[int], cap: int) -> None:

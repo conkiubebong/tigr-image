@@ -1,8 +1,8 @@
 """Decode APNG frame controls and composite frames onto a straight-alpha RGBA canvas."""
 
-from png_decoder import PngImage, decode_png_bounded, code4, chunk_type_code, read_u32be
-from png_decoder import IDAT_CODE, IEND_CODE, _PLTE_CODE, _TRNS_CODE
-from png_decoder import _Raster, _decode_raster, _read_transparency, _u16be, channels_for_colortype
+from image import PngImage, decode_png_bounded, code4, chunk_type_code, read_u32be
+from image import IDAT_CODE, IEND_CODE, _PLTE_CODE, _TRNS_CODE
+from image import _Raster, _decode_raster, _read_transparency, _u16be, channels_for_colortype
 
 _ACTL: int = code4(97, 99, 84, 76)
 _FCTL: int = code4(102, 99, 84, 76)

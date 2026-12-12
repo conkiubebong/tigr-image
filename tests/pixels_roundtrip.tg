@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+from image import PngImage, decode_png
+from image.png_encoder import encode_png, encode_png_compressed
+from pixels import rgba8_crop
+
+
+def _verify_png(encoded: list[int], expected: list[int], width: int, height: int) -> None:
+    png: PngImage = decode_png(encoded)
+    assert png.error == 0 and png.width == width and png.height == height
+    assert png.sample_depth == 8 and png.bpp == 4
+    assert len(png.pixels) == len(expected)
+    for at in range(len(expected)):
+        assert png.pixels[at] == expected[at]
+
+
+def _crop_png(encoded: list[int], source: list[int], width: int, height: int) -> None:
+    png: PngImage = decode_png(encoded)
+    assert png.error == 0 and png.width == width and png.height == height
+    assert png.bpp == 4 and png.sample_depth == 8 and len(png.pixels) == width * height * 4
+    rgba: bytearray = bytearray(len(png.pixels))
+    for at in range(len(rgba)):
+        assert png.pixels[at] == source[at]
+        rgba[at] = u8(png.pixels[at])
+    crop: bytearray = rgba8_crop(rgba, width, height, width * 4, 1, 2, width - 1, height - 2)
+    samples: list[int] = []
+    expected: list[int] = []
+    for y in range(2, height):
+        for at in range(4, width * 4):
+            expected.append(source[y * width * 4 + at])
+    for at in range(len(crop)):
+        samples.append(int(crop[at]))
+    palette: list[int] = []
+    transparency: list[int] = []
+    saved: list[int] = encode_png_compressed(width - 1, height - 2, 6, 8, samples, palette, transparency, True)
+    _verify_png(saved, expected, width - 1, height - 2)
+
+
+def _check_pipeline(width: int, height: int) -> None:
+    palette: list[int] = []
+    transparency: list[int] = []
+    source: list[int] = []
+    state: int = 1
+    for at in range(width * height * 4):
+        state = (state * 1664525 + 1013904223) & 4294967295
+        source.append(state >> 24)
+    flat: list[int] = encode_png(width, height, 6, 8, source, palette, transparency, False)
+    _crop_png(flat, source, width, height)
+    adam7: list[int] = encode_png_compressed(width, height, 6, 8, source, palette, transparency, True)
+    _crop_png(adam7, source, width, height)
+
+
+_check_pipeline(2, 3)
+_check_pipeline(7, 5)
+_check_pipeline(16, 9)
+print("PASS six PNG decode, crop and encode pipelines")

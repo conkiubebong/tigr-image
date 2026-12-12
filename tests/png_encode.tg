@@ -3,7 +3,7 @@
 import fs
 import sys
 from hexcodec import hex_to_bytes
-from png_encoder import encode_png, encode_png_compressed
+from image.png_encoder import encode_png, encode_png_compressed
 
 
 def _samples(hex: str) -> list[int]:

@@ -1,4 +1,4 @@
-from png_decoder import decode_png_file, PngImage
+from image import decode_png_file, PngImage
 
 def main():
     img: PngImage = decode_png_file("fixtures/tiny4x4.png")

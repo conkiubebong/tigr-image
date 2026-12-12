@@ -1,10 +1,10 @@
 """Encode static PNG from row-major integer samples."""
 
 from adler32 import adler32, adler32_update
-from deflate_encoder import deflate_bytes
-from png_decoder import _ADAM_X, _ADAM_Y, _ADAM_DX, _ADAM_DY
-from png_decoder import IHDR_CODE, IDAT_CODE, IEND_CODE, _PLTE_CODE, _TRNS_CODE
-from png_decoder import channels_for_colortype, crc32_range, paeth_predictor
+from deflate.deflate_encoder import deflate_bytes
+from image import _ADAM_X, _ADAM_Y, _ADAM_DX, _ADAM_DY
+from image import IHDR_CODE, IDAT_CODE, IEND_CODE, _PLTE_CODE, _TRNS_CODE
+from image import channels_for_colortype, crc32_range, paeth_predictor
 
 _BLOCK_SIZE: int = 65535
 

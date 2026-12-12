@@ -1,63 +1,58 @@
-# tigr-image
+# Tigr Image
 
-Read and write PNG images in pure Tigr. Decode PNG bytes or a file into a pixel buffer; encode a pixel buffer back to PNG bytes.
+Read and write PNG images in pure Tigr. The source package decodes PNG and APNG, exposes 8-bit and 16-bit channels, and encodes static PNG with optional Adam7 interlacing and DEFLATE compression.
 
-## Install
+## Published decoder
 
-```
+DaoMai installs the decoder from the current v0.1.6 archive.
+
+```sh
 daomai install tigr-image
 ```
 
-## Quick start
+Import it with `from png_decoder import PngImage, decode_png_file`. The release manifest lists Windows x64 and Linux x64 as verified targets.
 
-```tigr
-from png_decoder import decode_png_file, decode_png, PngImage
-from png_encoder import encode_png
+## Source package
 
-# Decode a PNG file
-img: PngImage = decode_png_file("photo.png")
-print(str(img.width) + "x" + str(img.height))
+Add this checkout, Tigr Deflate, Tigr Checksums, and Tigr Bytesutil to the module search path. The source lookup also needs `tigr-bytesutil/bytes_utils/exports` for the hex compatibility module.
 
-# Read individual pixels (RGBA at sample_depth bits per channel)
-r: int = img.pixel_r(0, 0)
-g: int = img.pixel_g(0, 0)
-b: int = img.pixel_b(0, 0)
-a: int = img.pixel_a(0, 0)
+```python
+from image import decode_png_file
+from image.png_encoder import encode_png
 
-# Encode to PNG bytes (color type 2 = RGB, depth 8)
-png_bytes: list[int] = encode_png(img.width, img.height, 2, 8, img.pixels)
+photo = decode_png_file("photo.png")
+print(photo.width, photo.height, photo.error)
+
+rgba: list[int] = [255, 0, 0, 255]
+palette: list[int] = []
+transparency: list[int] = []
+encoded = encode_png(1, 1, 6, 8, rgba, palette, transparency, False)
 ```
 
-## API
+### API
 
-### Decoding
+- `image.decode_png(raw)` and `image.decode_png_file(path)` decode PNG bytes or a local file into `PngImage`. Check `error == 0` before accessing pixels.
+- `image.decode_png_bounded(raw, max_pixels)` accepts a per-image pixel budget. Invalid or oversized data returns empty geometry with a nonzero error.
+- `PngImage` exposes `width`, `height`, `bpp`, `sample_depth`, `error` and `pixels`, plus `pixel_r`, `pixel_g`, `pixel_b` and `pixel_a` for valid coordinates.
+- `image.png_encoder.encode_png(width, height, color, depth, samples, palette, transparency, adam7)` encodes static PNG using stored blocks. `encode_png_compressed` accepts the same arguments and uses row filters and compressed DEFLATE. Invalid arguments raise `ValueError`.
+- `image.png_animation.decode_apng(raw, max_pixels)` decodes animation canvases, frame delays and repeat count with a budget over all decoded canvases.
 
-- `decode_png(raw: list[int]) -> PngImage` — Decode PNG bytes into a `PngImage`.
-- `decode_png_file(path: str) -> PngImage` — Read and decode a PNG file. Filesystem errors propagate.
-- `decode_png_bounded(raw: list[int], max_pixels: int) -> PngImage` — Decode with a pixel-count budget (raises no error on oversized images; returns empty geometry instead).
+Color type values are 0 for grayscale, 2 for RGB, 3 for palette, 4 for grayscale with alpha, and 6 for RGBA.
 
-### Encoding
+### PNG and Pixels integration test
 
-- `encode_png(width: int, height: int, color: int, depth: int, samples: list[int], palette: list[int] = [], transparency: list[int] = [], adam7: bool = False) -> list[int]` — Encode a PNG and return its bytes. Raises `ValueError` for invalid inputs.
-- `encode_png_compressed(width: int, height: int, color: int, depth: int, samples: list[int], palette: list[int] = [], transparency: list[int] = [], adam7: bool = False) -> list[int]` — Same as `encode_png` but uses per-row filters and DEFLATE compression.
+With the checkouts next to this repository, compile and run the test from the repository root.
 
-### `PngImage`
-Decoded image. Fields: `width`, `height`, `bpp`, `sample_depth`, `pixels`.
+```sh
+daomai build tests/pixels_roundtrip.tg --release --path . \
+  --path ../tigr-pixels --path ../tigr-deflate --path ../tigr-checksums \
+  --path ../tigr-bytesutil --path ../tigr-bytesutil/bytes_utils/exports \
+  -o png-roundtrip
+./png-roundtrip
+```
 
-- `pixel_r(x: int, y: int) -> int` — Red or grayscale channel at `(x, y)`.
-- `pixel_g(x: int, y: int) -> int` — Green channel.
-- `pixel_b(x: int, y: int) -> int` — Blue channel.
-- `pixel_a(x: int, y: int) -> int` — Alpha channel (maximum sample value for opaque formats).
-
-Color type values for `encode_png`: `0` grayscale, `2` RGB, `3` indexed, `4` grayscale+alpha, `6` RGBA.
-
-## Platform support
-
-| Platform | Status |
-|----------|--------|
-| Windows x64 | ✅ |
-| Linux x64 | ✅ |
-| Android ARM64 | ✅ |
+Use a compiler with native ARM buffer operations on ARM hosts. The source round-trip test uses the release build mode because the current DEFLATE sources use owned list temporaries.
 
 ## License
-MIT or Apache-2.0 — see LICENSE files.
+
+MIT or Apache-2.0. See [LICENSE-MIT](image/LICENSE-MIT) and [LICENSE-APACHE](image/LICENSE-APACHE).

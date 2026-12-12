@@ -3,7 +3,7 @@
 import fs
 import sys
 from hexcodec import hex_to_bytes
-from png_decoder import PngImage, decode_png, decode_png_bounded
+from image import PngImage, decode_png, decode_png_bounded
 
 
 def _expected_sample(rgba: list[int], sample: int, depth: int) -> int:

@@ -15,7 +15,7 @@
     }
   },
   "imports": [
-    "image"
+    "png_decoder"
   ],
   "verified_targets": [
     "windows-x64",

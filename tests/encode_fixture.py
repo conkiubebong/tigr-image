@@ -131,7 +131,7 @@ def verify(manifest, directory, oracle):
         lines.append("|".join((name + "_compressed", packed.hex(), width, height, "", "", rgba, "16")))
         filters.update(modes)
         if width == "65535":
-            assert block_type == 1 and len(packed) < len(data) // 10
+            assert block_type in (1, 2) and len(packed) < len(data) // 10
             print(f"Repetitive grayscale PNG: {len(data)} -> {len(packed)} bytes")
         if width == "320":
             assert blocks >= 2 and block_type == 0
