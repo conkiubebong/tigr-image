@@ -1,4 +1,4 @@
-name: GIF conformance
+name: GIF and TIFF conformance
 
 on:
   push:
@@ -25,6 +25,24 @@ jobs:
           repository: conkiubebong/Tigr
           ref: ${{ env.TIGR_REVISION }}
           path: tigr
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: conkiubebong/tigr-deflate
+          ref: 7a3e9440f5da9c35d69b45d7a12b625aeb1f941c
+          path: deps/tigr-deflate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: conkiubebong/tigr-checksums
+          ref: 0b264122c1dbe87e2fc9221753dd11c0b4e1be63
+          path: deps/tigr-checksums
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: conkiubebong/tigr-bytesutil
+          ref: a9eb8a50ddaf53f6c7e695125a80c425408540a6
+          path: deps/tigr-bytesutil
           persist-credentials: false
       - name: Bootstrap DaoMai
         shell: pwsh
@@ -57,6 +75,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             & "$env:RUNNER_TEMP/daomai.exe" build tests/gif_encode_driver.tg --release --strict --path . --path tigr/compiler --target $target -o "dist/$target/gif-encode-test$suffix"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$env:RUNNER_TEMP/daomai.exe" build tests/tiff_driver.tg --release --strict --path . --path tigr/compiler --path deps/tigr-deflate --path deps/tigr-checksums/checksums --path deps/tigr-bytesutil --path deps/tigr-bytesutil/bytes_utils/exports --target $target -o "dist/$target/tiff-test$suffix"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           $root = (Resolve-Path dist).Path
           Get-ChildItem dist -Recurse -File | Sort-Object FullName | ForEach-Object {
@@ -65,7 +85,7 @@ jobs:
           } | Set-Content dist/SHA256SUMS -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
-          name: gif-conformance
+          name: image-conformance
           path: dist
           if-no-files-found: error
           retention-days: 7
@@ -92,7 +112,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: gif-conformance
+          name: image-conformance
           path: dist
       - uses: actions/setup-python@v5
         with:
@@ -103,7 +123,7 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          python -m pip install --no-deps Pillow==13.0.0
+          python -m pip install --no-deps Pillow==13.0.0 numpy==2.4.6 tifffile==2026.11.26 imagecodecs==2026.11.11
           python - <<'PY'
           from hashlib import sha256
           from pathlib import Path
@@ -115,23 +135,29 @@ jobs:
           PY
           executable="$PWD/dist/$TARGET/gif-test"
           encoder="$PWD/dist/$TARGET/gif-encode-test"
+          tiff="$PWD/dist/$TARGET/tiff-test"
           if [[ "$TARGET" == windows-x64 ]]; then
             executable="$executable.exe"
             encoder="$encoder.exe"
+            tiff="$tiff.exe"
           fi
-          chmod +x "$executable" "$encoder"
+          chmod +x "$executable" "$encoder" "$tiff"
           if [[ "$TARGET" == macos-* ]]; then
             test "$(lipo -archs "$executable")" = "$(uname -m)"
             test "$(lipo -archs "$encoder")" = "$(uname -m)"
+            test "$(lipo -archs "$tiff")" = "$(uname -m)"
             codesign --verify --strict "$executable"
             codesign --verify --strict "$encoder"
+            codesign --verify --strict "$tiff"
           fi
           if [[ "$TARGET" == linux-x64 ]]; then
             python -m pip install --no-deps imageio-ffmpeg==0.6.0
             ffmpeg="$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"
             python tests/check_gif.py "$executable" --work "$RUNNER_TEMP" --ffmpeg "$ffmpeg"
             python tests/check_gif_encode.py "$encoder" "$executable" --work "$RUNNER_TEMP" --ffmpeg "$ffmpeg"
+            python tests/check_tiff.py "$tiff" --work "$RUNNER_TEMP" --ffmpeg "$ffmpeg"
           else
             python tests/check_gif.py "$executable" --work "$RUNNER_TEMP"
             python tests/check_gif_encode.py "$encoder" "$executable" --work "$RUNNER_TEMP"
+            python tests/check_tiff.py "$tiff" --work "$RUNNER_TEMP"
           fi

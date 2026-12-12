@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import sys
+from image.tiff import TiffInfo, TiffImage, decode_tiff, probe_tiff
+
+
+def _probe(data: list[int], page: int) -> None:
+    info: TiffInfo = probe_tiff(data, page)
+    print(info.width, info.height, info.samples, info.bits_per_sample, info.photometric,
+          info.compression, info.orientation, int(info.big_tiff))
+
+
+def _decode(data: list[int], page: int, budget: int, target: str) -> None:
+    image: TiffImage = decode_tiff(data, page, budget)
+    output: list[int] = []
+    output.resize(len(image.pixels))
+    for i in range(len(output)):
+        output[i] = int(image.pixels[i])
+    fs.write_bytes(target, output)
+    print(image.info.width, image.info.height, image.channels, image.sample_depth)
+
+
+def _run(args: list[str]) -> int:
+    base: int = len(args) - 5
+    if base < 0:
+        return 2
+    mode: str = args[base]
+    data: list[int] = fs.read_bytes(args[base + 1])
+    page: int = int(args[base + 2])
+    budget: int = int(args[base + 3])
+    try:
+        if mode == "decode":
+            _decode(data, page, budget, args[base + 4])
+        elif mode == "probe":
+            _probe(data, page)
+        else:
+            return 2
+    except ValueError as error:
+        eprint(str(error))
+        return 1
+    return 0
+
+
+sys.exit(_run(sys.argv))

@@ -1,6 +1,6 @@
 # Tigr Image
 
-Read and write PNG and GIF images in pure Tigr. The source package decodes PNG and APNG, exposes 8-bit and 16-bit PNG channels, and encodes static PNG with optional Adam7 interlacing and DEFLATE compression.
+Read and write PNG and GIF images and decode TIFF pages in pure Tigr. The source package decodes PNG and APNG, exposes 8-bit and 16-bit PNG channels, and encodes static PNG with optional Adam7 interlacing and DEFLATE compression.
 
 ## Published decoder
 
@@ -88,6 +88,14 @@ daomai build tests/pixels_roundtrip.tg --release --path . \
 ```
 
 Use a compiler with native ARM buffer operations on ARM hosts. The source round-trip test uses the release build mode because the current DEFLATE sources use owned list temporaries.
+
+## TIFF pages
+
+`image.tiff` opens classic TIFF and BigTIFF in either byte order. `probe_tiff(data, page_index=0)` reads page geometry, stored sample depth, photometric interpretation, compression and orientation. `decode_tiff(data, page_index=0, max_pixels=16777216)` returns a packed raster and enforces the pixel limit on the page and each stored tile.
+
+The decoder accepts strips and tiles, chunky and planar data, uncompressed samples, PackBits, LZW, and zlib Deflate codes 8 and 32946. It supports 1/2/4-bit grayscale, 1/2/4/8-bit palettes, and unsigned 8/16-bit grayscale and RGB, including declared alpha. Horizontal differencing supports 8- and 16-bit channels. The output uses straight alpha and big-endian 16-bit samples. It retains stored orientation and exposes the orientation tag. Palettes expand to RGB8 using the high eight bits of their entries.
+
+Build `tests/tiff_driver.tg` in strict release mode with the repository, Tigr Deflate, `tigr-checksums/checksums`, Tigr Bytesutil and its `bytes_utils/exports` on the import path. Run `python3 tests/check_tiff.py ./tiff-test` with Pillow, NumPy, tifffile and imagecodecs installed. Use `--ffmpeg /path/to/ffmpeg` to enable the FFmpeg comparison. [TIFF 6.0](https://pdfa.org/wp-content/uploads/2020/07/TIFF6.pdf) · [Adobe TIFF technical notes](https://download-cache.osgeo.org/libtiff/doc/TIFFphotoshop.pdf) · [BigTIFF](https://libtiff.gitlab.io/libtiff/specification/bigtiff.html)
 
 ## License
 
