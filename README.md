@@ -1,6 +1,6 @@
 # Tigr Image
 
-Read and write PNG images in pure Tigr. The source package decodes PNG and APNG, exposes 8-bit and 16-bit channels, and encodes static PNG with optional Adam7 interlacing and DEFLATE compression.
+Read and write PNG images and decode GIF in pure Tigr. The source package decodes PNG and APNG, exposes 8-bit and 16-bit channels, and encodes static PNG with optional Adam7 interlacing and DEFLATE compression.
 
 ## Published decoder
 
@@ -39,6 +39,29 @@ encoded = encode_png(1, 1, 6, 8, rgba, palette, transparency, False)
 - `image.png_animation.decode_apng(raw, max_pixels)` decodes animation canvases, frame delays and repeat count with a budget over all decoded canvases.
 
 Color type values are 0 for grayscale, 2 for RGB, 3 for palette, 4 for grayscale with alpha, and 6 for RGBA.
+
+### GIF decoding
+
+The dependency-free GIF source module is available as `image.gif` in this checkout. The published v0.1.6 ZIP contains the PNG decoder.
+
+```python
+import fs
+from image.gif import GifDecoder
+
+data: list[int] = fs.read_bytes("animation.gif")
+decoder: GifDecoder = GifDecoder(data, 16777216)
+rgba: bytearray = bytearray(decoder.info.width * decoder.info.height * 4)
+while decoder.read_frame(data, rgba):
+    print(decoder.delay_cs)
+```
+
+- `probe_gif(data)` reads the GIF87a or GIF89a logical screen, version, global palette size and background index without visiting frame data.
+- `GifDecoder(data, max_pixels=16777216)` bounds the logical screen before allocating its canvas. Use the same input bytes in every call to `read_frame(data, rgba)`. Each successful call writes one tightly packed straight-alpha RGBA8 canvas and updates `delay_cs`. A short destination raises `ValueError` before consuming a frame.
+- `decode_gif(data, max_output_pixels=16777216)` collects independently owned canvases and counts each canvas toward the cumulative limit. It returns `GifAnimation` containing `info`, `frames` and `repeat_count`. A repeat count of −1 indicates an absent loop extension, 0 indicates infinite looping and positive counts specify repeats after the first play.
+
+The decoder implements GIF LZW, interlacing, local and global palettes, transparency, frame delays, restore-background and restore-previous. It ignores the rendering of plain-text extensions. For compositing with transparency, it uses a transparent initial or restoration background when a frame declares a transparent color. Each image frame's opaque indices are checked against its active color table. [GIF89a specification](https://www.w3.org/Graphics/GIF/spec-gif89a.txt)
+
+Build the test driver with `daomai build tests/gif_driver.tg --release --strict --path . -o gif-test` and run `python3 tests/check_gif.py ./gif-test` with Pillow 13.0.0. Pass `--ffmpeg /path/to/ffmpeg` to enable the second reference decoder. Use `gif-test.exe` on Windows.
 
 ### PNG and Pixels integration test
 

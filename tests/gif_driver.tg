@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import sys
+from image.gif import GifAnimation, GifDecoder, GifFrame, GifInfo, decode_gif, probe_gif
+
+
+def _append(output: list[int], pixels: bytearray, count: int) -> None:
+    for i in range(count):
+        output.append(int(pixels[i]))
+
+
+def _write_collected(data: list[int], target: str, limit: int) -> None:
+    animation: GifAnimation = decode_gif(data, limit)
+    output: list[int] = []
+    for frame in animation.frames:
+        _append(output, frame.pixels, len(frame.pixels))
+        print(frame.delay_cs)
+    print(animation.info.width, animation.info.height, animation.repeat_count)
+    fs.write_bytes(target, output)
+
+
+def _check_short(data: list[int], decoder: GifDecoder, size: int) -> None:
+    buffer: bytearray = bytearray(size - 1)
+    rejected: bool = False
+    try:
+        decoder.read_frame(data, buffer)
+    except ValueError:
+        rejected = True
+    assert rejected
+
+
+def _write_stream(data: list[int], target: str, limit: int) -> None:
+    decoder: GifDecoder = GifDecoder(data, limit)
+    size: int = decoder.info.width * decoder.info.height * 4
+    _check_short(data, decoder, size)
+    pixels: bytearray = bytearray(size + 1)
+    pixels[size] = u8(91)
+    output: list[int] = []
+    delays: list[int] = []
+    while decoder.read_frame(data, pixels):
+        assert int(pixels[size]) == 91
+        _append(output, pixels, size)
+        delays.append(decoder.delay_cs)
+    assert not decoder.read_frame(data, pixels)
+    for delay in delays:
+        print(delay)
+    print(decoder.info.width, decoder.info.height, decoder.repeat_count)
+    fs.write_bytes(target, output)
+
+
+def _run(args: list[str]) -> int:
+    base: int = len(args) - 4
+    if base < 0:
+        return 2
+    data: list[int] = fs.read_bytes(args[base + 1])
+    mode: str = args[base]
+    try:
+        if mode == "probe":
+            info: GifInfo = probe_gif(data)
+            print(info.width, info.height, info.version, info.global_colors, info.background_index)
+        elif mode == "all":
+            _write_collected(data, args[base + 2], int(args[base + 3]))
+        elif mode == "stream":
+            _write_stream(data, args[base + 2], int(args[base + 3]))
+        else:
+            return 2
+    except ValueError as error:
+        eprint(str(error))
+        return 1
+    return 0
+
+
+sys.exit(_run(sys.argv))
