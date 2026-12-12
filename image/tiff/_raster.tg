@@ -250,6 +250,25 @@ def _finish_samples(image: TiffImage, layout: _Format) -> None:
                 _put_word(image.pixels, pos, color, False)
 
 
+def _copy_raw_strip(data: list[int], offset: int, size: int, output: bytearray,
+                    dest: int, swap: bool) -> None:
+    if swap:
+        for i in range(0, size, 2):
+            low: int = data[offset + i]
+            high: int = data[offset + i + 1]
+            pair: int = low | high
+            if pair < 0 or pair > 255:
+                raise ValueError("TIFF input item is not an octet")
+            output[dest + i] = u8(high)
+            output[dest + i + 1] = u8(low)
+    else:
+        for i2 in range(size):
+            value: int = data[offset + i2]
+            if value < 0 or value > 255:
+                raise ValueError("TIFF input item is not an octet")
+            output[dest + i2] = u8(value)
+
+
 def _render_segment(data: list[int], directory: _Directory, image: TiffImage, layout: _Format,
                     grid: _Grid, at: int, x: int, y: int, plane: int, lzw: _TiffLzw) -> None:
     offset: int = grid.positions.value(data, at, directory.little)
@@ -263,7 +282,14 @@ def _render_segment(data: list[int], directory: _Directory, image: TiffImage, la
     bits: int = image.info.bits_per_sample
     channels: int = 1 if layout.planar else image.info.samples
     row_bytes: int = grid.width * channels * (bits >> 3) if bits >= 8 else _ceil(grid.width, 8 // bits)
-    samples: bytearray = _segment(data, offset, size, stored_rows * row_bytes, image.info.compression, lzw)
+    expected: int = stored_rows * row_bytes
+    if (image.info.compression == 1 and not grid.tiled and not layout.planar and
+        not layout.predictor and bits >= 8 and image.info.photometric != 3):
+        if size != expected:
+            raise ValueError("uncompressed TIFF segment has the wrong size")
+        _copy_raw_strip(data, offset, size, image.pixels, y * row_bytes, bits == 16 and directory.little)
+        return
+    samples: bytearray = _segment(data, offset, size, expected, image.info.compression, lzw)
     if layout.predictor:
         _undo_predictor(samples, rows, columns, row_bytes, channels, bits, directory.little)
     if image.info.photometric == 3 or bits < 8:
