@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import sys
+from image.bmp import BmpImage, BmpInfo, decode_bmp, encode_bmp, probe_bmp
+
+
+def _print_info(info: BmpInfo) -> None:
+    print(info.width, info.height, info.bit_depth, info.channels, info.compression, int(info.top_down))
+
+
+def _save(path: str, data: bytearray) -> None:
+    output: list[int] = []
+    output.resize(len(data))
+    for i in range(len(data)):
+        output[i] = int(data[i])
+    fs.write_bytes(path, output)
+
+
+def _encode(args: list[str], base: int, data: list[int]) -> None:
+    pixels: bytearray = bytearray(len(data))
+    for i in range(len(data)):
+        pixels[i] = u8(data[i])
+    bmp: bytearray = encode_bmp(pixels, int(args[base + 3]), int(args[base + 4]),
+                               int(args[base + 5]), int(args[base + 6]), int(args[base + 7]))
+    _save(args[base + 2], bmp)
+
+
+def _run(args: list[str]) -> int:
+    base: int = 1 if len(args) > 0 and (args[0].endswith("bmp-test") or args[0].endswith("bmp-test.exe")) else 0
+    count: int = len(args) - base
+    if count < 2:
+        return 2
+    mode: str = args[base]
+    try:
+        data: list[int] = fs.read_bytes(args[base + 1])
+        if mode == "probe" and count == 2:
+            _print_info(probe_bmp(data))
+        elif mode == "decode" and count == 4:
+            decoded: BmpImage = decode_bmp(data, int(args[base + 3]))
+            _save(args[base + 2], decoded.pixels)
+            _print_info(decoded.info)
+        elif mode == "encode" and count == 8:
+            _encode(args, base, data)
+        else:
+            return 2
+    except ValueError as error:
+        eprint(str(error))
+        return 1
+    return 0
+
+
+sys.exit(_run(sys.argv))
