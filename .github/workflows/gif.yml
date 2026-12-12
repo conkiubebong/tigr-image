@@ -55,6 +55,8 @@ jobs:
             $null = New-Item -ItemType Directory -Path "dist/$target" -Force
             & "$env:RUNNER_TEMP/daomai.exe" build tests/gif_driver.tg --release --strict --path . --path tigr/compiler --target $target -o "dist/$target/gif-test$suffix"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & "$env:RUNNER_TEMP/daomai.exe" build tests/gif_encode_driver.tg --release --strict --path . --path tigr/compiler --target $target -o "dist/$target/gif-encode-test$suffix"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           $root = (Resolve-Path dist).Path
           Get-ChildItem dist -Recurse -File | Sort-Object FullName | ForEach-Object {
@@ -112,18 +114,24 @@ jobs:
               assert sha256((dist / name).read_bytes()).hexdigest() == digest, name
           PY
           executable="$PWD/dist/$TARGET/gif-test"
+          encoder="$PWD/dist/$TARGET/gif-encode-test"
           if [[ "$TARGET" == windows-x64 ]]; then
             executable="$executable.exe"
+            encoder="$encoder.exe"
           fi
-          chmod +x "$executable"
+          chmod +x "$executable" "$encoder"
           if [[ "$TARGET" == macos-* ]]; then
             test "$(lipo -archs "$executable")" = "$(uname -m)"
+            test "$(lipo -archs "$encoder")" = "$(uname -m)"
             codesign --verify --strict "$executable"
+            codesign --verify --strict "$encoder"
           fi
           if [[ "$TARGET" == linux-x64 ]]; then
             python -m pip install --no-deps imageio-ffmpeg==0.6.0
             ffmpeg="$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"
             python tests/check_gif.py "$executable" --work "$RUNNER_TEMP" --ffmpeg "$ffmpeg"
+            python tests/check_gif_encode.py "$encoder" "$executable" --work "$RUNNER_TEMP" --ffmpeg "$ffmpeg"
           else
             python tests/check_gif.py "$executable" --work "$RUNNER_TEMP"
+            python tests/check_gif_encode.py "$encoder" "$executable" --work "$RUNNER_TEMP"
           fi

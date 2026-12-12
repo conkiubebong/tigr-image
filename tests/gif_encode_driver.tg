@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+import fs
+import sys
+from image.gif import GifEncoder, encode_gif
+
+
+def _save(path: str, data: bytearray) -> None:
+    output: list[int] = []
+    output.resize(len(data))
+    for i in range(len(data)):
+        output[i] = int(data[i])
+    fs.write_bytes(path, output)
+
+
+def _raster_bytes(data: list[int]) -> bytearray:
+    raster: bytearray = bytearray(len(data))
+    for i in range(len(data)):
+        raster[i] = u8(data[i])
+    return raster
+
+
+def _write_frames(source: str, target: str, width: int, height: int, channels: int,
+                  stride: int, count: int, repeats: int) -> None:
+    raw: list[int] = fs.read_bytes(source)
+    if width < 1 or width > 65535 or height < 1 or height > 65535 or stride < 1 or count < 1:
+        raise ValueError("invalid GIF frame geometry or count")
+    if height > len(raw) // stride or count != len(raw) // stride // height or len(raw) != stride * height * count:
+        raise ValueError("invalid GIF source length")
+    if count == 1 and repeats == -1:
+        frame: bytearray = _raster_bytes(raw)
+        encoded: bytearray = encode_gif(frame, width, height, channels, stride)
+        _save(target, encoded)
+        return
+    encoder: GifEncoder = GifEncoder(width, height, repeats)
+    pixels: bytearray = bytearray(stride * height)
+    for index in range(count):
+        start: int = index * len(pixels)
+        for i in range(len(pixels)):
+            pixels[i] = u8(raw[start + i])
+        encoder.add_raster(pixels, channels, stride, 2 + 3 * index)
+    animation: bytearray = encoder.finish()
+    _save(target, animation)
+
+
+def _check_rejected_index(encoder: GifEncoder, palette: list[int]) -> None:
+    malformed: bytearray = bytearray(1)
+    malformed[0] = u8(4)
+    caught: bool = False
+    try:
+        encoder.add_indexed(malformed, palette, 0, 0, 1, 1, 1)
+    except ValueError:
+        caught = True
+    assert caught
+
+
+def _write_indexed(path: str) -> None:
+    palette: list[int] = [0xc01829, 0x05561a, 0x122aac, 0xfaf4ea]
+    encoder: GifEncoder = GifEncoder(17, 13, 2, 1024, 0x122aac)
+    _check_rejected_index(encoder, palette)
+    padded: bytearray = bytearray(20 * 13)
+    for y in range(13):
+        for x in range(17):
+            padded[y * 20 + x] = u8((x + y) & 3)
+        padded[y * 20 + 17] = u8(255)
+    encoder.add_indexed(padded, palette, 0, 0, 17, 13, 20, 3, -1, 1, True)
+    partial: bytearray = bytearray(6)
+    partial[0] = u8(3)
+    partial[1] = u8(2)
+    partial[2] = u8(1)
+    partial[3] = u8(1)
+    partial[4] = u8(3)
+    partial[5] = u8(2)
+    encoder.add_indexed(partial, palette, 3, 7, 3, 2, 3, 9, 2, 3)
+    encoder.add_indexed(partial, palette, 10, 4, 3, 2, 3, 17)
+    encoded: bytearray = encoder.finish()
+    duplicate: bytearray = encoder.finish()
+    assert len(encoded) == len(duplicate)
+    _save(path, encoded)
+
+
+def _run(args: list[str]) -> int:
+    base: int = len(args) - 9
+    if base < 0:
+        return 2
+    mode: str = args[base]
+    try:
+        if mode == "indexed":
+            _write_indexed(args[base + 2])
+        else:
+            _write_frames(args[base + 1], args[base + 2], int(args[base + 3]), int(args[base + 4]),
+                          int(args[base + 5]), int(args[base + 6]), int(args[base + 7]), int(args[base + 8]))
+    except ValueError as error:
+        eprint(str(error))
+        return 1
+    return 0
+
+
+sys.exit(_run(sys.argv))
