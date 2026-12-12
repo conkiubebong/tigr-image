@@ -9,11 +9,15 @@ class _GifWriter:
         self.data = bytearray(1024)
         self.size = 0
 
+    def reserve(self, count: int) -> None:
+        if count > len(self.data) - self.size:
+            larger: bytearray = bytearray(max(len(self.data) * 2, self.size + count))
+            larger.copy_from(self.data, 0, 0, self.size)
+            self.data = larger
+
     def octet(self, value: int) -> None:
         if self.size == len(self.data):
-            larger: bytearray = bytearray(self.size * 2)
-            larger.copy_from(self.data)
-            self.data = larger
+            self.reserve(1)
         self.data[self.size] = u8(value & 255)
         self.size += 1
 
@@ -45,14 +49,17 @@ class _GifCodes:
         self.pending = 0
         self.available = 0
         self.length_at = writer.size
-        writer.octet(0)
+        writer.reserve(256)
+        writer.size += 1
 
     def _octet(self, writer: _GifWriter, value: int) -> None:
         if writer.size - self.length_at == 256:
             writer.data[self.length_at] = u8(255)
             self.length_at = writer.size
-            writer.octet(0)
-        writer.octet(value)
+            writer.reserve(256)
+            writer.size += 1
+        writer.data[writer.size] = u8(value & 255)
+        writer.size += 1
 
     def code(self, writer: _GifWriter, value: int, width: int) -> None:
         self.pending |= value << self.available

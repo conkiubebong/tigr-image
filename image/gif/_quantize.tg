@@ -51,7 +51,7 @@ def _exact(data: bytearray, out: bytearray, colors: list[int], width: int, heigh
 
 
 def _reduced(data: bytearray, out: bytearray, colors: list[int], width: int, height: int,
-             stride: int, channels: int, alpha_threshold: int) -> None:
+             stride: int, channels: int, alpha_threshold: int, reserved: bool) -> None:
     # The high RGB bits select a bucket. Represent occupied buckets with
     # their mean sample values and omit empty buckets from the palette.
     means: list[int] = []
@@ -65,7 +65,7 @@ def _reduced(data: bytearray, out: bytearray, colors: list[int], width: int, hei
             green: int = int(data[at + 1])
             blue: int = int(data[at + 2])
             bucket: int = (red & 224) | ((green & 224) >> 3) | (blue >> 6)
-            if channels == 4 and bucket == 255:
+            if reserved and bucket == 255:
                 bucket = 254
             slot: int = bucket * 4
             means[slot] += red
@@ -88,19 +88,20 @@ def _reduced(data: bytearray, out: bytearray, colors: list[int], width: int, hei
             output: int = 0
             if channels != 4 or int(data[at2 + 3]) >= alpha_threshold:
                 bucket3: int = (int(data[at2]) & 224) | ((int(data[at2 + 1]) & 224) >> 3) | (int(data[at2 + 2]) >> 6)
-                if channels == 4 and bucket3 == 255:
+                if reserved and bucket3 == 255:
                     bucket3 = 254
                 output = means[bucket3 * 4 + 3]
             out[y2 * width + x2] = u8(output)
 
 
 def quantize_gif(data: bytearray, width: int, height: int, channels: int, stride: int,
-                 alpha_threshold: int = 128) -> GifPalette:
+                 alpha_threshold: int = 128, reserve_transparent: bool = False) -> GifPalette:
     """Map Gray8, RGB8 or RGBA8 to a GIF color table.
 
     Ignore row padding. Preserve exact colors while they fit. Otherwise use
     representative means of occupied RGB332 buckets. RGBA reserves index
     zero for samples below alpha_threshold; all other samples are opaque.
+    The reservation can also be requested for opaque input in mixed animations.
     """
     if channels != 1 and channels != 3 and channels != 4:
         raise ValueError("GIF quantization requires Gray8, RGB8 or RGBA8")
@@ -110,15 +111,23 @@ def quantize_gif(data: bytearray, width: int, height: int, channels: int, stride
         raise ValueError("invalid GIF raster stride or storage")
     if alpha_threshold < 0 or alpha_threshold > 255:
         raise ValueError("invalid GIF alpha threshold")
-    transparent: int = 0 if channels == 4 else -1
+    reserved: bool = channels == 4 or reserve_transparent
+    transparent: int = 0 if reserved else -1
     colors: list[int] = []
     if transparent >= 0:
         colors.append(0)
     indices: bytearray = bytearray(width * height)
     if not _exact(data, indices, colors, width, height, stride, channels, alpha_threshold):
-        # One byte of gray always fits in the opaque 256-color palette.
         colors.clear()
         if transparent >= 0:
             colors.append(0)
-        _reduced(data, indices, colors, width, height, stride, channels, alpha_threshold)
+        if channels == 1:
+            # A full gray ramp with a reserved index needs to merge two levels.
+            for gray in range(255):
+                colors.append(gray * 65793)
+            for y in range(height):
+                for x in range(width):
+                    indices[y * width + x] = u8(1 + min(254, int(data[y * stride + x])))
+        else:
+            _reduced(data, indices, colors, width, height, stride, channels, alpha_threshold, reserved)
     return GifPalette(indices, colors, transparent)

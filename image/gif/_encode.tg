@@ -116,15 +116,16 @@ class GifEncoder:
         self._frames += 1
 
     def add_raster(self, data: bytearray, channels: int, stride: int, delay_cs: int = 0,
-                   alpha_threshold: int = 128) -> None:
+                   alpha_threshold: int = 128, transparent_canvas: bool = False) -> None:
         """Quantize and append a full Gray8, RGB8 or RGBA8 raster.
 
         RGBA frames use GIF binary transparency and restore background.
-        Use RGBA for each frame when encoding independently displayed
-        canvases that contain both opaque and transparent states.
+        Set transparent_canvas for all frames of a mixed animation to
+        restore transparency even after an opaque Gray8 or RGB8 raster.
         """
         self._check_area(0, 0, self.width, self.height, delay_cs)
-        indexed: GifPalette = quantize_gif(data, self.width, self.height, channels, stride, alpha_threshold)
+        indexed: GifPalette = quantize_gif(data, self.width, self.height, channels, stride,
+                                           alpha_threshold, transparent_canvas)
         disposal: int = 2 if indexed.transparent_index >= 0 else 1
         self.add_indexed(indexed.indices, indexed.colors, 0, 0, self.width, self.height,
                          self.width, delay_cs, indexed.transparent_index, disposal, False)

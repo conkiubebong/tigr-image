@@ -68,7 +68,7 @@ Build the test driver with `daomai build tests/gif_driver.tg --release --strict 
 
 - `encode_gif(data, width, height, channels, stride, alpha_threshold=128, max_pixels=16777216)` encodes Gray8, RGB8 or RGBA8 as a one-frame GIF89a bytearray. Stride is measured in bytes. RGBA pixels below the alpha threshold are transparent and the remaining pixels are opaque.
 - `quantize_gif(data, width, height, channels, stride, alpha_threshold=128)` returns packed byte indices, a palette of RGB values in `0xRRGGBB` order, and a transparency index. It preserves exact colors that fit the palette. For richer inputs it uses the means of occupied RGB332 buckets.
-- `GifEncoder(width, height, repeat_count=-1, max_output_pixels=16777216, background_rgb=0)` builds a static image or animation. Append full rasters with `add_raster(data, channels, stride, delay_cs, alpha_threshold)`, or supply a local palette, rectangle and disposal method through `add_indexed`. Frame delays are centiseconds. Use RGBA for every frame to encode independent canvases with binary transparency. `finish()` returns independently owned GIF bytes.
+- `GifEncoder(width, height, repeat_count=-1, max_output_pixels=16777216, background_rgb=0)` builds a static image or animation. Append full rasters with `add_raster(data, channels, stride, delay_cs, alpha_threshold, transparent_canvas)`, or supply a local palette, rectangle and disposal method through `add_indexed`. Frame delays are centiseconds. Set `transparent_canvas=True` when mixing opaque and RGBA input to restore transparency between frames. `finish()` returns independently owned GIF bytes.
 
 ```sh
 daomai build tests/gif_encode_driver.tg --release --strict --path . -o gif-encode-test
