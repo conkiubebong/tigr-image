@@ -152,18 +152,18 @@ class GifDecoder:
             return 0
         return self._global_palette[self.info.background_index]
 
-    def _render(self, data: list[int], out: bytearray, control: _Control) -> None:
+    def _render(self, data: list[int], out: bytearray, control: _Control, capture: bool) -> None:
         rect: _Rectangle = _rectangle(self._reader, data, self.info.width, self.info.height)
         flags: int = self._reader.octet(data)
         colors: int = _table_colors(flags)
         if colors != 0:
             palette: list[int] = _palette(data, self._reader, colors)
-            self._draw(data, out, control, rect, flags, palette)
+            self._draw(data, out, control, rect, flags, palette, capture)
         else:
-            self._draw(data, out, control, rect, flags, self._global_palette)
+            self._draw(data, out, control, rect, flags, self._global_palette, capture)
 
     def _draw(self, data: list[int], out: bytearray, control: _Control, rect: _Rectangle,
-              flags: int, palette: list[int]) -> None:
+              flags: int, palette: list[int], capture: bool) -> None:
         if len(palette) == 0:
             raise ValueError("GIF frame has no color table")
         indices: bytearray = self._lzw.decode(data, self._reader, rect.width * rect.height)
@@ -175,17 +175,18 @@ class GifDecoder:
         stride: int = self.info.width * 4
         saved: bytearray = _save_rect(self._canvas, stride, rect, control.dispose)
         _paint(self._canvas, stride, rect, indices, palette, control.transparent, (flags & 64) != 0)
-        out.copy_from(self._canvas, 0, 0, len(self._canvas))
+        if capture:
+            out.copy_from(self._canvas, 0, 0, len(self._canvas))
         _dispose(self._canvas, stride, rect, saved, control.dispose, background)
         self.delay_cs = control.delay
         self._reader.drawn = True
 
-    def _advance(self, data: list[int], out: bytearray) -> bool:
+    def _advance(self, data: list[int], out: bytearray, capture: bool) -> bool:
         control: _Control = _Control()
         while True:
             block: int = self._reader.octet(data)
             if block == 0x2c:
-                self._render(data, out, control)
+                self._render(data, out, control, capture)
                 return True
             if block == 0x3b:
                 if control.present or not self._reader.drawn:
@@ -217,14 +218,21 @@ class GifDecoder:
         is preserved. Loop metadata is updated when its extension is read.
         Malformed input raises ValueError and makes the decoder unusable.
         """
+        return self._read(data, out, True)
+
+    def skip_frame(self, data: list[int]) -> bool:
+        """Advance without copying the displayed canvas; apply its disposal and update delay."""
+        return self._read(data, self._canvas, False)
+
+    def _read(self, data: list[int], out: bytearray, capture: bool) -> bool:
         if self._reader.failed:
             raise ValueError("GIF decoder has failed")
         if self._reader.at < 0:
             return False
-        if len(out) < len(self._canvas):
+        if capture and len(out) < len(self._canvas):
             raise ValueError("GIF frame destination is too short")
         self._reader.failed = True
-        result: bool = self._advance(data, out)
+        result: bool = self._advance(data, out, capture)
         self._reader.failed = False
         return result
 

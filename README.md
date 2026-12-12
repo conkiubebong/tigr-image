@@ -57,6 +57,7 @@ while decoder.read_frame(data, rgba):
 
 - `probe_gif(data)` reads the GIF87a or GIF89a logical screen, version, global palette size and background index without visiting frame data.
 - `GifDecoder(data, max_pixels=16777216)` bounds the logical screen before allocating its canvas. Use the same input bytes in every call to `read_frame(data, rgba)`. Each successful call writes one tightly packed straight-alpha RGBA8 canvas and updates `delay_cs`. A short destination raises `ValueError` before consuming a frame.
+- `decoder.skip_frame(data)` advances one frame, updating its delay and applying disposal without copying out the canvas. It returns false at the trailer, like `read_frame`.
 - `decode_gif(data, max_output_pixels=16777216)` collects independently owned canvases and counts each canvas toward the cumulative limit. It returns `GifAnimation` containing `info`, `frames` and `repeat_count`. A repeat count of −1 indicates an absent loop extension, 0 indicates infinite looping and positive counts specify repeats after the first play.
 
 The decoder implements GIF LZW, interlacing, local and global palettes, transparency, frame delays, restore-background and restore-previous. It ignores the rendering of plain-text extensions. For compositing with transparency, it uses a transparent initial or restoration background when a frame declares a transparent color. Each image frame's opaque indices are checked against its active color table. [GIF89a specification](https://www.w3.org/Graphics/GIF/spec-gif89a.txt)
