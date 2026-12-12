@@ -29,13 +29,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: conkiubebong/tigr-deflate
-          ref: 7a3e9440f5da9c35d69b45d7a12b625aeb1f941c
+          ref: 370103c2c3a0adc5defe0c34cf6c9822c4edc126
           path: deps/tigr-deflate
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: conkiubebong/tigr-checksums
-          ref: 0b264122c1dbe87e2fc9221753dd11c0b4e1be63
+          ref: 04c3acb5c1f5052e9f1bd4ab3bccde6d6132c95c
           path: deps/tigr-checksums
           persist-credentials: false
       - uses: actions/checkout@v4
