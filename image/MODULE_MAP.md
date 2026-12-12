@@ -2,7 +2,7 @@
 
 | Path | Responsibility |
 | --- | --- |
-| `image/__init__.tg` | Source import `image`. PNG layout, decoding, per-image limits and channel access |
+| `image/__init__.tg` | Source import `image`. PNG header validation, decoding, per-image limits and channel access |
 | `image/png_encoder.tg` | Source import `image.png_encoder`. Static PNG encoding, filtering and IDAT compression |
 | `image/png_animation.tg` | Source import `image.png_animation`. APNG frame control, compositing, timing and cumulative budgets |
 | `tests/png_modes.tg` | Decode PNG modes, exact samples, invalid inputs and per-image limits |

@@ -76,6 +76,66 @@ def channels_for_colortype(ct: int) -> int:
     return 0
 
 
+class PngInfo:
+    """PNG IHDR geometry and encoded sample layout."""
+    width: int
+    height: int
+    bit_depth: int
+    color_type: int
+    channels: int
+    interlace: int
+
+    def __init__(self) -> None:
+        self.width = 0
+        self.height = 0
+        self.bit_depth = 0
+        self.color_type = 0
+        self.channels = 0
+        self.interlace = 0
+
+
+def _has_png_signature(raw: list[int]) -> bool:
+    return len(raw) >= 8 and raw[0] == 137 and raw[1] == 80 and raw[2] == 78 and raw[3] == 71 and raw[4] == 13 and raw[5] == 10 and raw[6] == 26 and raw[7] == 10
+
+
+def _read_header(raw: list[int]) -> PngInfo:
+    info: PngInfo = PngInfo()
+    if len(raw) < 33 or not _has_png_signature(raw):
+        return info
+    for index in range(8, 33):
+        if raw[index] < 0 or raw[index] > 255:
+            return info
+    if read_u32be(raw, 8) != 13 or chunk_type_code(raw, 12) != IHDR_CODE or crc32_range(raw, 12, 17) != read_u32be(raw, 29):
+        return info
+    width: int = read_u32be(raw, 16)
+    height: int = read_u32be(raw, 20)
+    depth: int = raw[24]
+    color: int = raw[25]
+    channels: int = channels_for_colortype(color)
+    interlace: int = raw[28]
+    packed: bool = (color == 0 or color == 3) and (depth == 1 or depth == 2 or depth == 4)
+    wide: bool = depth == 16 and color != 3
+    if width < 1 or height < 1 or width > 2147483647 or height > 2147483647:
+        return info
+    if channels == 0 or (depth != 8 and not packed and not wide) or raw[26] != 0 or raw[27] != 0 or interlace > 1:
+        return info
+    info.width = width
+    info.height = height
+    info.bit_depth = depth
+    info.color_type = color
+    info.channels = channels
+    info.interlace = interlace
+    return info
+
+
+def probe_png(raw: list[int]) -> PngInfo:
+    """Validate the signature and IHDR only. Raise ValueError on a bad header."""
+    info: PngInfo = _read_header(raw)
+    if info.width == 0:
+        raise ValueError("invalid PNG header")
+    return info
+
+
 class PngImage:
     """Row-major channels at sample_depth bits, or empty geometry on failure.
 
@@ -362,11 +422,10 @@ def _decode_idat(img: PngImage, idat: list[int], raw: list[int], raster: _Raster
     if len(decoded.out) != expected or len(idat) - trailer < 4 or trailer + 4 < last_idat:
         img.error = 1
         return
-    filtered: list[int] = decoded.out[:]
-    if adler32(filtered) != read_u32be(idat, trailer):
+    if adler32(decoded.out) != read_u32be(idat, trailer):
         img.error = 1
         return
-    _reconstruct(img, filtered, raw, raster, interlace)
+    _reconstruct(img, decoded.out, raw, raster, interlace)
 
 
 def _inflate_checked(img: PngImage, idat: list[int], raw: list[int], raster: _Raster, interlace: int, last_idat: int) -> None:
@@ -377,45 +436,32 @@ def _inflate_checked(img: PngImage, idat: list[int], raw: list[int], raster: _Ra
 
 
 def _decode(raw: list[int], img: PngImage, max_pixels: int) -> None:
-    if len(raw) < 33 or max_pixels < 1:
+    if max_pixels < 1:
         img.error = 1
         return
-    for byte in raw:
-        if byte < 0 or byte > 255:
+    info: PngInfo = _read_header(raw)
+    if info.width == 0:
+        img.error = 1
+        return
+    # Include the row selectors in the filtered byte count bound.
+    limit: int = 1024819115206086200 if info.bit_depth == 16 else 1844674407370955161
+    safe_max: int = min(max_pixels, limit)
+    if info.width > safe_max // info.height:
+        img.error = 1
+        return
+    for index in range(33, len(raw)):
+        if raw[index] < 0 or raw[index] > 255:
             img.error = 1
             return
-    if read_u32be(raw, 0) != 0x89504E47 or read_u32be(raw, 4) != 0x0D0A1A0A:
-        img.error = 1
-        return
-    if read_u32be(raw, 8) != 13 or chunk_type_code(raw, 12) != IHDR_CODE or crc32_range(raw, 12, 17) != read_u32be(raw, 29):
-        img.error = 1
-        return
-    width: int = read_u32be(raw, 16)
-    height: int = read_u32be(raw, 20)
-    depth: int = raw[24]
-    color: int = raw[25]
-    channels: int = channels_for_colortype(color)
-    interlace: int = raw[28]
-    # Include the row selectors in the filtered byte count bound.
-    limit: int = 1024819115206086200 if depth == 16 else 1844674407370955161
-    safe_max: int = min(max_pixels, limit)
-    if width < 1 or height < 1 or width > 2147483647 or height > 2147483647 or width > safe_max // height:
-        img.error = 1
-        return
-    packed: bool = (color == 0 or color == 3) and (depth == 1 or depth == 2 or depth == 4)
-    wide: bool = depth == 16 and color != 3
-    if channels == 0 or (depth != 8 and not packed and not wide) or raw[26] != 0 or raw[27] != 0 or interlace > 1:
-        img.error = 1
-        return
-    img.width = width
-    img.height = height
-    raster: _Raster = _Raster(color, depth, channels)
+    img.width = info.width
+    img.height = info.height
+    raster: _Raster = _Raster(info.color_type, info.bit_depth, info.channels)
     idat: list[int] = []
     last_idat: int = _read_idat(raw, raster, idat)
     if last_idat < 0:
         img.error = 1
         return
-    _decode_raster(img, idat, raw, raster, interlace, last_idat)
+    _decode_raster(img, idat, raw, raster, info.interlace, last_idat)
 
 
 def _decode_raster(img: PngImage, idat: list[int], raw: list[int], raster: _Raster,

@@ -3,7 +3,7 @@
 import fs
 import sys
 from hexcodec import hex_to_bytes
-from image import PngImage, decode_png, decode_png_bounded
+from image import PngImage, PngInfo, decode_png, decode_png_bounded, probe_png
 
 
 def _expected_sample(rgba: list[int], sample: int, depth: int) -> int:
@@ -26,6 +26,10 @@ def _check(row: str) -> int:
         assert bad.error != 0 and bad.width == 0 and bad.height == 0
         assert bad.sample_depth == 0 and bad.bpp == 0 and len(bad.pixels) == 0
         return category + 1
+    header: list[int] = raw[:33]
+    info: PngInfo = probe_png(header)
+    assert info.width == width and info.height == height
+    assert info.bit_depth == raw[24] and info.color_type == raw[25] and info.interlace == raw[28]
     img: PngImage = decode_png_bounded(raw, width * height)
     assert img.error == 0 and img.width == width and img.height == height and img.bpp == int(fields[4])
     assert img.sample_depth == depth
@@ -54,7 +58,7 @@ def main(path: str) -> None:
             category: int = _check(row)
             counts[category] += 1
     assert counts == [47, 24, 14, 4]
-    print("PASS 47 earlier PNG vectors, 14 PNG16 vectors, 28 rejection cases and per-image caps")
+    print("PASS 61 PNG headers and rasters, 28 rejection cases and per-image caps")
 
 
 main(sys.argv[len(sys.argv) - 1])
