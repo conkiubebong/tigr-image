@@ -1,101 +1,41 @@
 # Tigr Image
 
-Read and write PNG and GIF images and decode TIFF pages in pure Tigr. The source package decodes PNG and APNG, exposes 8-bit and 16-bit PNG channels, and encodes static PNG with optional Adam7 interlacing and DEFLATE compression.
+Read and write PNG and GIF images, decode APNG and TIFF pages, in pure Tigr.
 
-## Published decoder
+## Install
 
-Install the v0.1.6 decoder with its pinned dependencies.
+The published v0.1.6 release ships the PNG decoder:
 
 ```sh
 daomai install tigr-bytesutil-0.1.5 tigr-checksums-0.1.5 tigr-deflate-0.1.5 tigr-image-0.1.6
 ```
 
-Import it with `from png_decoder import PngImage, decode_png_file`. The release manifest lists Windows x64 and Linux x64 as verified targets.
+The `image` imports are newer than that release. Use them from a [source checkout](image/docs/getting-started.md#source-checkout).
 
-## Source package
+## Example
 
-Add this checkout, Tigr Deflate, Tigr Checksums, and Tigr Bytesutil to the module search path. The source lookup also needs `tigr-bytesutil/bytes_utils/exports` for the hex compatibility module.
+```tigr
+from hexcodec import hex_to_bytes
+from png_decoder import PngImage, decode_png
 
-```python
-from image import decode_png_file
-from image.png_encoder import encode_png
-
-photo = decode_png_file("photo.png")
-print(photo.width, photo.height, photo.error)
-
-rgba: list[int] = [255, 0, 0, 255]
-palette: list[int] = []
-transparency: list[int] = []
-encoded = encode_png(1, 1, 6, 8, rgba, palette, transparency, False)
+raw = hex_to_bytes("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c48900000010494441547801010500faff00ff00008004810180192f85b00000000049454e44ae426082")
+img: PngImage = decode_png(raw)
+assert img.error == 0
+print(img.width, img.height, img.pixel_r(0, 0), img.pixel_a(0, 0))
 ```
 
-### API
+## Imports
 
-- `image.decode_png(raw)` and `image.decode_png_file(path)` decode PNG bytes or a local file into `PngImage`. Check `error == 0` before accessing pixels.
-- `image.probe_png(raw)` validates the PNG signature and IHDR and returns a `PngInfo` header. It reports width, height, bit depth, color type, encoded channel count and interlace mode. An invalid header raises `ValueError`.
-- `image.decode_png_bounded(raw, max_pixels)` accepts a per-image pixel budget. Invalid or oversized data returns empty geometry with a nonzero error.
-- `PngImage` exposes `width`, `height`, `bpp`, `sample_depth`, `error` and `pixels`, plus `pixel_r`, `pixel_g`, `pixel_b` and `pixel_a` for valid coordinates.
-- `image.png_encoder.encode_png(width, height, color, depth, samples, palette, transparency, adam7)` encodes static PNG using stored blocks. `encode_png_compressed` accepts the same arguments and uses row filters and compressed DEFLATE. Invalid arguments raise `ValueError`.
-- `image.png_animation.decode_apng(raw, max_pixels)` decodes animation canvases, frame delays and repeat count with a budget over all decoded canvases.
+| Import | Provides | In v0.1.6 |
+| --- | --- | --- |
+| [`png_decoder`](image/docs/png-decoder.md) | PNG decoding | Yes |
+| [`image`](image/docs/png.md) | PNG probe and decoding, 8 and 16 bit | No |
+| [`image.png_encoder`](image/docs/png.md#encoding) | PNG encoding | No |
+| [`image.png_animation`](image/docs/apng.md) | APNG decoding | No |
+| [`image.gif`](image/docs/gif.md) | GIF decoding, encoding and quantization | No |
+| [`image.tiff`](image/docs/tiff.md) | TIFF and BigTIFF decoding | No |
 
-Color type values are 0 for grayscale, 2 for RGB, 3 for palette, 4 for grayscale with alpha, and 6 for RGBA.
-
-### GIF decoding
-
-The dependency-free GIF source module is available as `image.gif` in this checkout. The published v0.1.6 ZIP contains the PNG decoder.
-
-```python
-import fs
-from image.gif import GifDecoder
-
-data: list[int] = fs.read_bytes("animation.gif")
-decoder: GifDecoder = GifDecoder(data, 16777216)
-rgba: bytearray = bytearray(decoder.info.width * decoder.info.height * 4)
-while decoder.read_frame(data, rgba):
-    print(decoder.delay_cs)
-```
-
-- `probe_gif(data)` reads the GIF87a or GIF89a logical screen, version, global palette size and background index without visiting frame data.
-- `GifDecoder(data, max_pixels=16777216)` bounds the logical screen before allocating its canvas. Use the same input bytes in every call to `read_frame(data, rgba)`. Each successful call writes one tightly packed straight-alpha RGBA8 canvas and updates `delay_cs`. A short destination raises `ValueError` before consuming a frame.
-- `decoder.skip_frame(data)` advances one frame, updating its delay and applying disposal without copying out the canvas. It returns false at the trailer, like `read_frame`.
-- `decode_gif(data, max_output_pixels=16777216)` collects independently owned canvases and counts each canvas toward the cumulative limit. It returns `GifAnimation` containing `info`, `frames` and `repeat_count`. A repeat count of −1 indicates an absent loop extension, 0 indicates infinite looping and positive counts specify repeats after the first play.
-
-The decoder implements GIF LZW, interlacing, local and global palettes, transparency, frame delays, restore-background and restore-previous. It ignores the rendering of plain-text extensions. For compositing with transparency, it uses a transparent initial or restoration background when a frame declares a transparent color. Each image frame's opaque indices are checked against its active color table. [GIF89a specification](https://www.w3.org/Graphics/GIF/spec-gif89a.txt)
-
-Build the test driver with `daomai build tests/gif_driver.tg --release --strict --path . -o gif-test` and run `python3 tests/check_gif.py ./gif-test` with Pillow 13.0.0. Pass `--ffmpeg /path/to/ffmpeg` to enable the second reference decoder. Use `gif-test.exe` on Windows.
-
-### GIF encoding
-
-- `encode_gif(data, width, height, channels, stride, alpha_threshold=128, max_pixels=16777216)` encodes Gray8, RGB8 or RGBA8 as a one-frame GIF89a bytearray. Stride is measured in bytes. RGBA pixels below the alpha threshold are transparent and the remaining pixels are opaque.
-- `quantize_gif(data, width, height, channels, stride, alpha_threshold=128)` returns packed byte indices, a palette of RGB values in `0xRRGGBB` order, and a transparency index. It preserves exact colors that fit the palette. For richer inputs it uses the means of occupied RGB332 buckets.
-- `GifEncoder(width, height, repeat_count=-1, max_output_pixels=16777216, background_rgb=0)` builds a static image or animation. Append full rasters with `add_raster(data, channels, stride, delay_cs, alpha_threshold, transparent_canvas)`, or supply a local palette, rectangle and disposal method through `add_indexed`. Frame delays are centiseconds. Set `transparent_canvas=True` when mixing opaque and RGBA input to restore transparency between frames. `finish()` returns independently owned GIF bytes.
-
-```sh
-daomai build tests/gif_encode_driver.tg --release --strict --path . -o gif-encode-test
-python3 tests/check_gif_encode.py ./gif-encode-test ./gif-test
-```
-
-### PNG and Pixels integration test
-
-With the checkouts next to this repository, compile and run the test from the repository root.
-
-```sh
-daomai build tests/pixels_roundtrip.tg --release --path . \
-  --path ../tigr-pixels --path ../tigr-deflate --path ../tigr-checksums \
-  --path ../tigr-bytesutil --path ../tigr-bytesutil/bytes_utils/exports \
-  -o png-roundtrip
-./png-roundtrip
-```
-
-Use a compiler with native ARM buffer operations on ARM hosts. The source round-trip test uses the release build mode because the current DEFLATE sources use owned list temporaries.
-
-## TIFF pages
-
-`image.tiff` opens classic TIFF and BigTIFF in either byte order. `probe_tiff(data, page_index=0)` reads page geometry, stored sample depth, photometric interpretation, compression and orientation. `decode_tiff(data, page_index=0, max_pixels=16777216)` returns a packed raster and enforces the pixel limit on the page and each stored tile.
-
-The decoder accepts strips and tiles, chunky and planar data, uncompressed samples, PackBits, LZW, and zlib Deflate codes 8 and 32946. It supports 1/2/4-bit grayscale, 1/2/4/8-bit palettes, and unsigned 8/16-bit grayscale and RGB, including declared alpha. Horizontal differencing supports 8- and 16-bit channels. The output uses straight alpha and big-endian 16-bit samples. It retains stored orientation and exposes the orientation tag. Palettes expand to RGB8 using the high eight bits of their entries.
-
-Build `tests/tiff_driver.tg` in strict release mode with the repository, Tigr Deflate, `tigr-checksums/checksums`, Tigr Bytesutil and its `bytes_utils/exports` on the import path. Use the dependency revisions pinned in the conformance workflow for the source build. Run `python3 tests/check_tiff.py ./tiff-test` with Pillow, NumPy, tifffile and imagecodecs installed. Use `--ffmpeg /path/to/ffmpeg` to enable the FFmpeg comparison. [TIFF 6.0](https://pdfa.org/wp-content/uploads/2020/07/TIFF6.pdf) · [Adobe TIFF technical notes](https://download-cache.osgeo.org/libtiff/doc/TIFFphotoshop.pdf) · [BigTIFF](https://libtiff.gitlab.io/libtiff/specification/bigtiff.html)
+[All documentation](image/docs/README.md), including [platforms and testing](image/docs/developers.md).
 
 ## License
 

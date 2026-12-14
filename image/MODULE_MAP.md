@@ -2,6 +2,8 @@
 
 | Path | Responsibility |
 | --- | --- |
+| `png_decoder.tg` | Published import `png_decoder`, re-exporting the decoder from `image` |
+| `image/docs/` | User documentation |
 | `image/__init__.tg` | Source import `image`. PNG header validation, decoding, per-image limits and channel access |
 | `image/png_encoder.tg` | Source import `image.png_encoder`. Static PNG encoding, filtering and IDAT compression |
 | `image/png_animation.tg` | Source import `image.png_animation`. APNG frame control, compositing, timing and cumulative budgets |
@@ -22,4 +24,4 @@
 
 PNG and TIFF decoding use Tigr Checksums and Tigr Deflate. PNG encoding also calls the DEFLATE encoder. The APNG module uses the static PNG decoder. The GIF source module has no external dependencies. Tigr Pixels is a test dependency for the cross-module round trip. The published v0.1.6 ZIP exposes `png_decoder`.
 
-See [the README](../README.md) for install and source usage.
+See [the README](../README.md) for install and [the documentation](docs/README.md) for usage.
