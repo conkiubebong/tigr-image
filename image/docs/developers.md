@@ -11,7 +11,7 @@ Use a compiler with native ARM buffer operations on ARM hosts.
 Run from the repository root with the dependency checkouts next to it. `P` holds the search paths:
 
 ```sh
-P="--path . --path ../tigr-deflate --path ../tigr-checksums --path ../tigr-checksums/checksums --path ../tigr-bytesutil --path ../tigr-bytesutil/bytes_utils/exports"
+P="--path . --path ../tigr_deflate --path ../tigr_checksums --path ../tigr_checksums/checksums --path ../tigr_bytesutil"
 ```
 
 On Windows add `.exe` to the program names.
@@ -60,9 +60,9 @@ python3 tests/reference_apng.py apng --ffmpeg /path/to/ffmpeg
 
 ### PNG and Pixels round trip
 
-This test also needs `tigr-pixels`. It uses release mode because the current DEFLATE sources use owned list temporaries.
+This test also needs `tigr_pixels`. It uses release mode because the current DEFLATE sources use owned list temporaries.
 
 ```sh
-daomai build tests/pixels_roundtrip.tg --release $P --path ../tigr-pixels -o png-roundtrip
+daomai build tests/pixels_roundtrip.tg --release $P --path ../tigr_pixels -o png-roundtrip
 ./png-roundtrip
 ```

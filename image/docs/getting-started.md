@@ -16,18 +16,18 @@ Put these directories on the module search path with `--path`. The layout below 
 
 | Directory | Needed for |
 | --- | --- |
-| `tigr-image` | `image` and `png_decoder` |
-| `tigr-deflate` | PNG, APNG and TIFF |
-| `tigr-checksums` and `tigr-checksums/checksums` | PNG, APNG and TIFF |
-| `tigr-bytesutil` and `tigr-bytesutil/bytes_utils/exports` | Dependency and hex helper imports |
+| `tigr_image` | `image` and `png_decoder` |
+| `tigr_deflate` | PNG, APNG and TIFF |
+| `tigr_checksums` and `tigr_checksums/checksums` | PNG, APNG and TIFF |
+| `tigr_bytesutil` and `tigr_bytesutil/bytes_utils/exports` | Dependency and hex helper imports |
 
-`image.gif` needs only `tigr-image`.
+`image.gif` needs only `tigr_image`.
 
 Save a program as `app.tg` and run it from the directory that holds the checkouts:
 
 ```sh
-daomai run app.tg --path tigr-image --path tigr-deflate --path tigr-checksums \
-  --path tigr-checksums/checksums --path tigr-bytesutil --path tigr-bytesutil/bytes_utils/exports
+daomai run app.tg --path tigr_image --path tigr_deflate --path tigr_checksums \
+  --path tigr_checksums/checksums --path tigr_bytesutil --path tigr_bytesutil/bytes_utils/exports
 ```
 
 The [conformance workflow](../../.github/workflows/gif.yml) pins the compiler and dependency revisions it builds with.

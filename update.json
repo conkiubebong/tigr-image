@@ -1,5 +1,5 @@
 {
-  "name": "tigr-image",
+  "name": "tigr_image",
   "description": "Decode PNG images.",
   "latest": "v0.1.6",
   "versions": {
@@ -15,6 +15,7 @@
     }
   },
   "imports": [
+    "image",
     "png_decoder"
   ],
   "verified_targets": [
