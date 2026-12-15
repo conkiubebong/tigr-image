@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# 1920x1080 PNG, GIF and TIFF timings (ms, best of 2). Needs the fixtures from tests/bench_ref.py.
+#   tests/bench_image.ps1 builds and runs it with the sibling dependencies.
+import time
+import fs
+from image import decode_png, PngImage
+from image.png_encoder import encode_png, encode_png_compressed
+from image.gif import decode_gif
+from image.tiff import decode_tiff
+
+
+def digest(b: list[int]) -> int:
+    h: int = 17
+    for i in range(len(b)):
+        h = (h * 31 + b[i]) & 0xffffffff
+    return h
+
+
+def digest_bytes(b: bytearray) -> int:
+    h: int = 17
+    for i in range(len(b)):
+        h = (h * 31 + int(b[i])) & 0xffffffff
+    return h
+
+
+def report(name: str, t0: float, t1: float, check: int) -> None:
+    print("BENCH " + name + " " + str(int((t1 - t0) * 1000.0)) + " hash " + str(check))
+
+
+def main() -> None:
+    names: list[str] = ["bench_rgb.png", "bench_rgba.png", "bench_gray.png", "bench_pal.png"]
+    labels: list[str] = ["png_decode_rgb", "png_decode_rgba", "png_decode_gray", "png_decode_pal"]
+    files: list[list[int]] = []
+    for name in names:
+        files.append(fs.read_bytes("work/" + name))
+    gif: list[int] = fs.read_bytes("work/bench.gif")
+    raw_tiff: list[int] = fs.read_bytes("work/bench_raw.tif")
+    deflate_tiff: list[int] = fs.read_bytes("work/bench_deflate.tif")
+    rgb: list[int] = fs.read_bytes("work/bench.rgb")
+    raster: bytearray = bytearray(len(rgb))
+    for i in range(len(rgb)):
+        raster[i] = u8(rgb[i])
+    for rep in range(2):
+        for k in range(4):
+            t0: float = time.monotonic()
+            image: PngImage = decode_png(files[k])
+            t1: float = time.monotonic()
+            report(labels[k], t0, t1, digest(image.pixels))
+        t0 = time.monotonic()
+        stored: list[int] = encode_png(1920, 1080, 2, 8, rgb)
+        t1 = time.monotonic()
+        report("png_encode_stored", t0, t1, digest(stored))
+        t0 = time.monotonic()
+        packed: list[int] = encode_png_compressed(1920, 1080, 2, 8, rgb)
+        t1 = time.monotonic()
+        report("png_encode_compressed", t0, t1, digest(packed))
+        t0 = time.monotonic()
+        animation = decode_gif(gif)
+        t1 = time.monotonic()
+        report("gif_decode", t0, t1, digest_bytes(animation.frames[0].pixels))
+        t0 = time.monotonic()
+        tiff = decode_tiff(raw_tiff)
+        t1 = time.monotonic()
+        report("tiff_decode_raw", t0, t1, digest_bytes(tiff.pixels))
+        t0 = time.monotonic()
+        tiff2 = decode_tiff(deflate_tiff)
+        t1 = time.monotonic()
+        report("tiff_decode_deflate", t0, t1, digest_bytes(tiff2.pixels))
+
+
+main()
