@@ -4,8 +4,17 @@
   "summary": "Pure-Tigr image I/O: PNG decode (released v0.1.6), plus PNG and GIF read/write, APNG and TIFF pages in newer source.",
   "domain": "image",
   "use_when": "Decode PNG or GIF into pixels; install bytesutil, checksums and deflate too, and use tigr_jpeg for JPEG.",
-  "keywords": ["png", "gif", "apng", "tiff", "image decode", "pixels", "rgba", "bitmap"],
-  "latest": "v0.2.0",
+  "keywords": [
+    "png",
+    "gif",
+    "apng",
+    "tiff",
+    "image decode",
+    "pixels",
+    "rgba",
+    "bitmap"
+  ],
+  "latest": "v0.3.0",
   "versions": {
     "v0.1.6": {
       "date": "2026-12-11",
@@ -24,6 +33,15 @@
       "dependencies": {
         "tigr_checksums": "v0.3.0",
         "tigr_deflate": "v0.3.0"
+      }
+    },
+    "v0.3.0": {
+      "url": "https://github.com/conkiubebong/tigr_image/releases/download/v0.3.0/tigr_image-v0.3.0.zip",
+      "sha256": "36fd3a445073a5e2c88696e634ace6dfe6ea3d3cb28ff04b8cf6f0930ba8400b",
+      "date": "2026-12-15",
+      "dependencies": {
+        "tigr_checksums": "v0.3.1",
+        "tigr_deflate": "v0.4.0"
       }
     }
   },
