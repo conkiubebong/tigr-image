@@ -52,6 +52,21 @@ class _IdatWriter:
             self._stored(output, False)
         self.block.append(value)
 
+    def row_bytes(self, output: list[int], row: list[int]) -> None:
+        # Same block boundaries as byte(): a full block flushes only when
+        # another byte arrives.
+        total: int = len(row)
+        at: int = 0
+        block: list[int] = self.block
+        while at < total:
+            if len(block) == _BLOCK_SIZE:
+                self._stored(output, False)
+                block = self.block
+            take: int = min(total - at, _BLOCK_SIZE - len(block))
+            for index in range(at, at + take):
+                block.append(row[index])
+            at += take
+
     def _stored(self, output: list[int], final: bool) -> None:
         count: int = len(self.block)
         length: int = count + 5
@@ -184,32 +199,62 @@ def _filter_row(writer: _IdatWriter, output: list[int], row: list[int], previous
     up: int = 0
     average: int = 0
     paeth: int = 0
-    for index in range(len(row)):
+    count: int = len(row)
+    head: int = bpp if bpp < count else count
+    for index in range(count):
         value: int = row[index]
-        left: int = row[index - bpp] if index >= bpp else 0
+        left: int = 0
+        corner: int = 0
+        if index >= head:
+            left = row[index - bpp]
+            corner = previous[index - bpp]
         above: int = previous[index]
-        corner: int = previous[index - bpp] if index >= bpp else 0
+        p: int = above - corner
+        pb: int = left - corner
+        pc: int = p + pb
+        if p < 0:
+            p = -p
+        if pb < 0:
+            pb = -pb
+        if pc < 0:
+            pc = -pc
+        guess: int = corner
+        if p <= pb and p <= pc:
+            guess = left
+        elif pb <= pc:
+            guess = above
         ds: int = (value - left) & 255
         du: int = (value - above) & 255
         da: int = (value - ((left + above) >> 1)) & 255
-        dp: int = (value - paeth_predictor(left, above, corner)) & 255
-        none += min(value, 256 - value)
-        sub += min(ds, 256 - ds)
-        up += min(du, 256 - du)
-        average += min(da, 256 - da)
-        paeth += min(dp, 256 - dp)
-    scores: list[int] = [none, sub, up, average, paeth]
+        dp: int = (value - guess) & 255
+        none += value if value < 128 else 256 - value
+        sub += ds if ds < 128 else 256 - ds
+        up += du if du < 128 else 256 - du
+        average += da if da < 128 else 256 - da
+        paeth += dp if dp < 128 else 256 - dp
     best: int = 0
-    for kind in range(1, 5):
-        if scores[kind] < scores[best]:
-            best = kind
-    writer.byte(output, best)
-    for index in range(len(row)):
-        left: int = row[index - bpp] if index >= bpp else 0
-        corner: int = previous[index - bpp] if index >= bpp else 0
-        writer.byte(output, (row[index] - _predict(best, left, previous[index], corner)) & 255)
+    best_score: int = none
+    if sub < best_score:
+        best = 1
+        best_score = sub
+    if up < best_score:
+        best = 2
+        best_score = up
+    if average < best_score:
+        best = 3
+        best_score = average
+    if paeth < best_score:
+        best = 4
+    block: list[int] = writer.block
+    block.append(best)
+    for index in range(count):
+        left: int = 0
+        corner: int = 0
+        if index >= head:
+            left = row[index - bpp]
+            corner = previous[index - bpp]
+        block.append((row[index] - _predict(best, left, previous[index], corner)) & 255)
     previous.copy_from(row)
-
 
 def _write_pass(writer: _IdatWriter, output: list[int], width: int, height: int, depth: int, channels: int,
                 samples: list[int], x0: int, y0: int, dx: int, dy: int) -> None:
@@ -230,8 +275,7 @@ def _write_pass(writer: _IdatWriter, output: list[int], width: int, height: int,
             _filter_row(writer, output, row, previous, bpp)
         else:
             writer.byte(output, 0)
-            for byte in row:
-                writer.byte(output, byte)
+            writer.row_bytes(output, row)
 
 
 def encode_png(width: int, height: int, color: int, depth: int, samples: list[int],
