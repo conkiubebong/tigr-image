@@ -1,7 +1,7 @@
 {
   "name": "tigr_image",
   "description": "Decode PNG images.",
-  "latest": "v0.1.6",
+  "latest": "v0.2.0",
   "versions": {
     "v0.1.6": {
       "date": "2026-12-11",
@@ -12,6 +12,15 @@
         "tigr-checksums": "v0.1.5",
         "tigr-deflate": "v0.1.5"
       }
+    },
+    "v0.2.0": {
+      "url": "https://github.com/conkiubebong/tigr_image/releases/download/v0.2.0/tigr_image-v0.2.0.zip",
+      "sha256": "2f12b7798672c6cedc12024e3cb202118faf839dd203c2f480839532613fad74",
+      "date": "2026-12-15",
+      "dependencies": {
+        "tigr_checksums": "v0.3.0",
+        "tigr_deflate": "v0.3.0"
+      }
     }
   },
   "imports": [
@@ -19,7 +28,6 @@
     "png_decoder"
   ],
   "verified_targets": [
-    "windows-x64",
-    "linux-x64"
+    "windows-x64"
   ]
 }
