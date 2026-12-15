@@ -1,6 +1,10 @@
 {
   "name": "tigr_image",
   "description": "Decode PNG images.",
+  "summary": "Pure-Tigr image I/O: PNG decode (released v0.1.6), plus PNG and GIF read/write, APNG and TIFF pages in newer source.",
+  "domain": "image",
+  "use_when": "Decode PNG or GIF into pixels; install bytesutil, checksums and deflate too, and use tigr_jpeg for JPEG.",
+  "keywords": ["png", "gif", "apng", "tiff", "image decode", "pixels", "rgba", "bitmap"],
   "latest": "v0.2.0",
   "versions": {
     "v0.1.6": {
