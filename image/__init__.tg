@@ -357,6 +357,30 @@ def _scatter(img: PngImage, filtered: list[int], raw: list[int], raster: _Raster
     y0: int = 0 if pass_index < 0 else _ADAM_Y[pass_index]
     dx: int = 1 if pass_index < 0 else _ADAM_DX[pass_index]
     dy: int = 1 if pass_index < 0 else _ADAM_DY[pass_index]
+    if raster.depth == 8 and raster.color == 3:
+        # Eight-bit palette: look each index up directly.
+        out: list[int] = img.pixels
+        source: list[int] = reduced.pixels
+        entries: int = raster.palette_entries
+        palette: int = raster.palette_start
+        with_alpha: bool = img.bpp == 4
+        for y in range(h):
+            row: int = y * stride
+            target: int = ((y0 + y * dy) * img.width + x0) * img.bpp
+            step: int = dx * img.bpp
+            for x in range(w):
+                value: int = source[row + x]
+                if value >= entries:
+                    img.error = 1
+                    return
+                color: int = palette + value * 3
+                out[target] = raw[color]
+                out[target + 1] = raw[color + 1]
+                out[target + 2] = raw[color + 2]
+                if with_alpha:
+                    out[target + 3] = raw[raster.trns_start + value] if value < raster.trns_length else 255
+                target += step
+        return
     for y in range(h):
         for x in range(w):
             target: int = ((y0 + y * dy) * img.width + x0 + x * dx) * img.bpp
