@@ -188,34 +188,74 @@ class PngImage:
 
 
 def _unfilter_at(img: PngImage, filtered: list[int], pos: int, stride: int, height: int, bpp: int) -> None:
+    out: list[int] = img.pixels
+    base: int = len(out)
+    out.resize(base + stride * height)
     for row in range(height):
         ftype: int = filtered[pos]
         if ftype < 0 or ftype > 4:
             img.error = 1
             return
         pos += 1
-        for x in range(stride):
-            fb: int = filtered[pos + x]
-            a: int = 0
-            b: int = 0
-            c: int = 0
-            if x >= bpp:
-                a = img.pixels[row * stride + x - bpp]
-            if row > 0:
-                b = img.pixels[(row - 1) * stride + x]
-            if row > 0 and x >= bpp:
-                c = img.pixels[(row - 1) * stride + x - bpp]
-            if ftype == 1:
-                fb += a
-            elif ftype == 2:
-                fb += b
-            elif ftype == 3:
-                fb += (a + b) // 2
-            elif ftype == 4:
-                fb += paeth_predictor(a, b, c)
-            img.pixels.append(fb % 256)
+        at: int = base + row * stride
+        above: int = at - stride
+        head: int = bpp if bpp < stride else stride
+        if ftype == 0:
+            for x in range(stride):
+                out[at + x] = filtered[pos + x] & 255
+        elif ftype == 1:
+            for x in range(head):
+                out[at + x] = filtered[pos + x] & 255
+            for x in range(head, stride):
+                out[at + x] = (filtered[pos + x] + out[at + x - bpp]) & 255
+        elif ftype == 2:
+            if row == 0:
+                for x in range(stride):
+                    out[at + x] = filtered[pos + x] & 255
+            else:
+                for x in range(stride):
+                    out[at + x] = (filtered[pos + x] + out[above + x]) & 255
+        elif ftype == 3:
+            if row == 0:
+                for x in range(head):
+                    out[at + x] = filtered[pos + x] & 255
+                for x in range(head, stride):
+                    out[at + x] = (filtered[pos + x] + (out[at + x - bpp] >> 1)) & 255
+            else:
+                for x in range(head):
+                    out[at + x] = (filtered[pos + x] + (out[above + x] >> 1)) & 255
+                for x in range(head, stride):
+                    out[at + x] = (filtered[pos + x] + ((out[at + x - bpp] + out[above + x]) >> 1)) & 255
+        else:
+            if row == 0:
+                # With no row above, the Paeth predictor is the left sample.
+                for x in range(head):
+                    out[at + x] = filtered[pos + x] & 255
+                for x in range(head, stride):
+                    out[at + x] = (filtered[pos + x] + out[at + x - bpp]) & 255
+            else:
+                for x in range(head):
+                    out[at + x] = (filtered[pos + x] + out[above + x]) & 255
+                for x in range(head, stride):
+                    a: int = out[at + x - bpp]
+                    b: int = out[above + x]
+                    c: int = out[above + x - bpp]
+                    pa: int = b - c
+                    pb: int = a - c
+                    pc: int = pa + pb
+                    if pa < 0:
+                        pa = -pa
+                    if pb < 0:
+                        pb = -pb
+                    if pc < 0:
+                        pc = -pc
+                    predictor: int = c
+                    if pa <= pb and pa <= pc:
+                        predictor = a
+                    elif pb <= pc:
+                        predictor = b
+                    out[at + x] = (filtered[pos + x] + predictor) & 255
         pos += stride
-
 
 def unfilter_into(img: PngImage, filtered: list[int], width: int, height: int, bpp: int):
     """Reconstruct a complete filtered scanline buffer into an empty image."""
