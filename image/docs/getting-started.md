@@ -5,7 +5,7 @@
 The v0.1.6 release ships one import, [`png_decoder`](png-decoder.md). Install it with its pinned dependencies:
 
 ```sh
-daomai install tigr-bytesutil-0.1.5 tigr-checksums-0.1.5 tigr-deflate-0.1.5 tigr-image-0.1.6
+daomai install tigr_bytesutil-0.2.0 tigr_checksums-0.3.0 tigr_deflate-0.3.0 tigr_image-0.1.6
 ```
 
 ## Source checkout

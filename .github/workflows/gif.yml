@@ -28,21 +28,21 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: conkiubebong/tigr-deflate
+          repository: conkiubebong/tigr_deflate
           ref: 362e0440c90763b3632e9eb1c9d5655eb4cf40ec
-          path: deps/tigr-deflate
+          path: deps/tigr_deflate
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: conkiubebong/tigr-checksums
+          repository: conkiubebong/tigr_checksums
           ref: 04c3acb5c1f5052e9f1bd4ab3bccde6d6132c95c
-          path: deps/tigr-checksums
+          path: deps/tigr_checksums
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: conkiubebong/tigr-bytesutil
+          repository: conkiubebong/tigr_bytesutil
           ref: a9eb8a50ddaf53f6c7e695125a80c425408540a6
-          path: deps/tigr-bytesutil
+          path: deps/tigr_bytesutil
           persist-credentials: false
       - name: Bootstrap DaoMai
         shell: pwsh
@@ -58,7 +58,7 @@ jobs:
           Push-Location tigr
           try {
             $paths = @('compiler', 'compiler/native', 'compiler/pipeline', 'compiler/interp', 'compiler/rt', 'compiler/wasm',
-                       'vendor/tigr-pe', 'vendor/tigr-bytesutil', 'vendor/tigr-sha256') |
+                       'vendor/tigr_pe', 'vendor/tigr_bytesutil', 'vendor/tigr_sha256') |
               ForEach-Object { '--path'; $_ }
             & "$seed/daomai.exe" build cli/daomai.tg @paths -o "$env:RUNNER_TEMP/daomai.exe"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -75,9 +75,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             & "$env:RUNNER_TEMP/daomai.exe" build tests/gif_encode_driver.tg --release --strict --path . --path tigr/compiler --target $target -o "dist/$target/gif-encode-test$suffix"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & "$env:RUNNER_TEMP/daomai.exe" build tests/png_encode.tg --release --path . --path tigr/compiler --path deps/tigr-deflate --path deps/tigr-checksums/checksums --path deps/tigr-bytesutil --path deps/tigr-bytesutil/bytes_utils/exports --target $target -o "dist/$target/png-encode-test$suffix"
+            & "$env:RUNNER_TEMP/daomai.exe" build tests/png_encode.tg --release --path . --path tigr/compiler --path deps/tigr_deflate --path deps/tigr_checksums/checksums --path deps/tigr_bytesutil --path deps/tigr_bytesutil/bytes_utils/exports --target $target -o "dist/$target/png-encode-test$suffix"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & "$env:RUNNER_TEMP/daomai.exe" build tests/tiff_driver.tg --release --strict --path . --path tigr/compiler --path deps/tigr-deflate --path deps/tigr-checksums/checksums --path deps/tigr-bytesutil --path deps/tigr-bytesutil/bytes_utils/exports --target $target -o "dist/$target/tiff-test$suffix"
+            & "$env:RUNNER_TEMP/daomai.exe" build tests/tiff_driver.tg --release --strict --path . --path tigr/compiler --path deps/tigr_deflate --path deps/tigr_checksums/checksums --path deps/tigr_bytesutil --path deps/tigr_bytesutil/bytes_utils/exports --target $target -o "dist/$target/tiff-test$suffix"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           $root = (Resolve-Path dist).Path
